@@ -1,0 +1,4 @@
+# A lane (urm_compat/tests/lane.py) must check out the same bytes as the
+# main folder: the pieces and tools are LF, batch files CRLF for cmd.
+* text=auto eol=lf
+*.bat text eol=crlf
