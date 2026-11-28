@@ -7,7 +7,7 @@ by 0x52. MRM runs independently. [0x52's website](https://0x52.dev/)
 
 ## Install
 
-1. Download **URM_fix.bat** from the [latest GitHub release](https://github.com/MoteStack/MRM/releases/latest).
+1. Download [**MRM_Install.bat**](https://github.com/MoteStack/MRM/releases/latest/download/MRM_Install.bat) from the latest GitHub release.
 2. Close the game. Put the BAT next to the game's executable and choose
    **Install MRM**, or drag the game folder onto the BAT.
 3. Start the game and click **MRM** or press **Alt+U**. Press **Alt+F**
@@ -49,7 +49,7 @@ either original URM or MRM to read those names.
 
 ## Build from source
 
-Run `python urm_compat/single/build.py` to create `dist/URM_fix.bat`.
+Run `python urm_compat/single/build.py dist/MRM_Install.bat` to create `dist/MRM_Install.bat`.
 See [LICENSE](LICENSE) for the source licence and
 [urm_compat/fonts](urm_compat/fonts) for bundled font notices.
 
