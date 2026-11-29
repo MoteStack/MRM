@@ -1215,7 +1215,8 @@
     def _urmm_note_key(kind):
         try:
             if kind == "choices":
-                return tuple(id(c[3]) for c in _urm_choices_here())
+                menu = _urm_menu_here()
+                return (id(menu),) if menu is not None else ()
             gate = _urm_gate_ahead()
             return (id(gate),) if gate is not None else ()
         except Exception:
@@ -1409,6 +1410,10 @@
             rows.append((("num", u"%d" % (n + 1)), not is_open, title, dim, None, lines,
                          bool(places), True))
         return ("choices", u"Choices", flavour, rows, _urmm_corner_footer(footer))
+
+    def _urmm_source_choice_title(text):
+        words = renpy.translation.translate_string(text)
+        return _urm_player_text(_URMM_TAG.sub(u"", words).strip()) or u"?"
 
     # The row after the last check, when the story also gets there after a
     # way of it that carries on (the checks are separate if-statements).
@@ -1622,39 +1627,6 @@
         if key is not None:
             _urm_path_mute(key, title, cue)
         renpy.restart_interaction()
-
-    def urm_corner_view():
-        """The cards to draw now, [] when there is nothing to say."""
-
-        out = python_list()
-        try:
-            if not _urm_in_game():
-                return out
-        except Exception:
-            return out
-        try:
-            if _urm_setting("showChoicesNotification") and not urm_note_hidden("choices"):
-                choices = _urm_choices_here()
-                view = urm_choice_view(named=True) if choices else None
-                if view is not None:
-                    out.append(_urmm_corner_choices(choices, view))
-        except BaseException:
-            pass
-        try:
-            if _urm_setting("showPathsNotification") and not urm_note_hidden("paths"):
-                notice = _urmm_path_notice(_urm_gate_ahead(), _urm_ignored_names("path"),
-                                           _urm_path_mutes())
-                if notice is not None:
-                    chain, _key = notice
-                    steps, meta, ways = chain.steps, chain.meta, chain.ways
-                    _URMMemory.chain_meta, _URMMemory.chain_ways = meta, ways
-                    told = python_list(t for _s, _n, t in _urmsg_gate_read(steps, _urm_truth, ways))
-                    cards = _urmm_gate_view(steps, _urm_truth, ways, named=True)[:_URM_MAX_GATES + 1]
-                    out.append(_urmm_corner_ways(steps[:len(cards)], cards,
-                                                 _urmm_taken_step(meta), ways, told))
-        except BaseException:
-            pass
-        return out
 
     # ---- a choice on one line (the user's pick 3a, 2026-11-22): its title,
     # then what it does itself; the ways after it fold into "N ways after",
@@ -1929,7 +1901,7 @@
         _urm_value_view(name, beside)
         return None
 
-    def urm_corner_beside(kinds):
+    def urm_corner_beside(kinds, natural=None):
         """(left, right) in pixels of the cards where they stand now: what
         a chip's sheet opens beside."""
 
@@ -1939,8 +1911,8 @@
             fx, _fy, w, _h = spot[:4]
             left = int(round(fx * max(0, width - w)))
             return (left, left + int(w))
-        right = width - urmk_px(_URMM_CORNER[4])
-        return (right - urmk_px(_URMM_CORNER[0]), right)
+        right = width - (_urmn_px(12) if natural is not None else urmk_px(_URMM_CORNER[4]))
+        return (right - (natural if natural is not None else urmk_px(_URMM_CORNER[0])), right)
 
     def urm_corner_drag_name(kinds):
         """The drag's name says which cards it holds, so the drop needs no
@@ -2034,16 +2006,12 @@
             spec.append((node, arm))
         return spec
 
-    def urm_corner_take(kind, at):
-        """Take on row `at` of a card: a choice now; a way when the game
-        gets there. Asked again from where the game is, at the click."""
-
-        if kind == "choices":
-            choices = _urm_choices_here()
-            if at >= len(choices):
-                renpy.notify("MRM: that choice is no longer on screen")
-                return None
-            return _urm_take_choice(choices[at][0])
+    def urm_corner_take(kind, at, displayed=None):
+        """Queue the check arm only while it is still ahead of the player."""
+        if kind != "paths":
+            return None
+        if displayed is not None and displayed != _urmm_note_key("paths"):
+            return None
         steps = _urm_chain()
         meta = python_list(getattr(_URMMemory, "chain_meta", None) or ())
         if at >= len(meta) or len(meta) != len(steps):
@@ -2220,6 +2188,8 @@
 
     def _urmm_corner_interact():
         _urmm_st.path_notice = None
+        if renpy.game.after_rollback:
+            _urm_take_forget()
         try:
             if not renpy.has_screen("urm_corner"):
                 return
@@ -2301,3 +2271,1354 @@
             found = im.Data(_urmk_png(n, n, at), "urm_corner_dot_%d_%s.png" % (n, colour.lstrip("#")))
             urmk_look.made[key] = found
         return found
+
+    # Corner facts use a snapshot of primitive values. Retain authored effects
+    # even when a branch cannot be previewed. Never run the game's Python here.
+    try:
+        _URMN_NUMBERS = (int, long, float)
+    except NameError:
+        _URMN_NUMBERS = (int, float)
+    _URMN_PRIMITIVES = _URMN_NUMBERS + _urmsg_texts + (bool, type(None))
+    _URMN_UNKNOWN = python_object()
+    _URMN_COMPARE = {"Eq": u"=", "NotEq": u"\u2260", "Lt": u"<", "LtE": u"\u2264",
+                     "Gt": u">", "GtE": u"\u2265", "Is": u"is", "IsNot": u"is not"}
+
+    def _urmn_primitive(value):
+        return value if type(value) in _URMN_PRIMITIVES else _URMN_UNKNOWN
+
+    def _urmn_value_words(value):
+        if value is None:
+            return u"null"
+        if type(value) is bool:
+            return u"true" if value else u"false"
+        if type(value) in _urmsg_texts:
+            location = _urmw_hidden_source(value)
+            if location is not None:
+                return location
+            return u"\u201c%s\u201d" % value
+        return u"%s" % value
+
+    def _urmn_token(role, words, operand=None):
+        return role, _urm_player_text(words), operand
+
+    def _urmn_name(node):
+        if isinstance(node, _urm_ast.Name):
+            return _urmsg_name(node)
+        if isinstance(node, _urm_ast.Attribute) and isinstance(node.value, _urm_ast.Name):
+            if node.value.id == "store":
+                return node.attr
+        return None
+
+    def _urmn_read(name, snapshot):
+        if name is None:
+            return _URMN_UNKNOWN
+        if name in snapshot:
+            return snapshot[name]
+        if None in snapshot:
+            return _URMN_UNKNOWN
+        return _urmn_primitive(vars(renpy.store).get(name, _URMN_UNKNOWN))
+
+    def _urmn_forget_snapshot(snapshot):
+        snapshot.clear()
+        snapshot[None] = _URMN_UNKNOWN
+
+    def _urmn_test(node, snapshot):
+        # Short circuit even for unsupported expressions: an earlier operand
+        # might change the store if played by the engine.
+        value = _urmn_operand(node, snapshot)
+        return None if value is _URMN_UNKNOWN else bool(value)
+
+    def _urmn_operand(node, snapshot):
+        known, value = _urmsg_literal(node)
+        if known:
+            return _urmn_primitive(value)
+        name = _urmn_name(node)
+        if name is not None:
+            return _urmn_read(name, snapshot)
+        try:
+            if isinstance(node, _urm_ast.BoolOp):
+                conjunction = isinstance(node.op, _urm_ast.And)
+                for child in node.values:
+                    value = _urmn_operand(child, snapshot)
+                    if value is _URMN_UNKNOWN or bool(value) != conjunction:
+                        return value
+                return value
+            if isinstance(node, _urm_ast.UnaryOp):
+                value = _urmn_operand(node.operand, snapshot)
+                if value is _URMN_UNKNOWN:
+                    return value
+                if isinstance(node.op, _urm_ast.Not):
+                    return not value
+                if type(value) in _URMN_NUMBERS:
+                    if isinstance(node.op, _urm_ast.USub):
+                        return -value
+                    if isinstance(node.op, _urm_ast.UAdd):
+                        return value
+            if isinstance(node, _urm_ast.Compare):
+                current = _urmn_operand(node.left, snapshot)
+                for op, next_node in zip(node.ops, node.comparators):
+                    other = _urmn_operand(next_node, snapshot)
+                    compare = _URMP_CMP.get(type(op))
+                    if compare is None or current is _URMN_UNKNOWN or other is _URMN_UNKNOWN:
+                        return _URMN_UNKNOWN
+                    if not compare(current, other):
+                        return False
+                    current = other
+                return True
+            if isinstance(node, _urm_ast.IfExp):
+                cond = _urmn_test(node.test, snapshot)
+                if cond is not None:
+                    return _urmn_operand(node.body if cond else node.orelse, snapshot)
+            if isinstance(node, _urm_ast.BinOp):
+                left = _urmn_operand(node.left, snapshot)
+                right = _urmn_operand(node.right, snapshot)
+                op = type(node.op)
+                if type(left) in _URMN_NUMBERS and type(right) in _URMN_NUMBERS and op in (
+                        _urm_ast.Add, _urm_ast.Sub, _urm_ast.Mult, _urm_ast.FloorDiv):
+                    return _urmn_primitive(_URMP_BIN[op](left, right))
+        except (ArithmeticError, TypeError, ValueError):
+            return _URMN_UNKNOWN
+        return _URMN_UNKNOWN
+
+    def _urmn_operand_tokens(node, snapshot):
+        name = _urmn_name(node)
+        value = _urmn_operand(node, snapshot)
+        parts = python_list()
+        if name is not None:
+            parts.append(_urmn_token("variable", name, name))
+            if value is not _URMN_UNKNOWN:
+                parts.append(_urmn_token("current", _urmn_value_words(value)))
+        elif value is not _URMN_UNKNOWN:
+            parts.append(_urmn_token("rule", _urmn_value_words(value)))
+        return parts
+
+    def _urmn_rule(node, snapshot, prefix=u""):
+        """Logical groups retain parentheses, including unlike nested joins."""
+        if isinstance(node, _urm_ast.BoolOp):
+            join = u"AND" if isinstance(node.op, _urm_ast.And) else u"OR"
+            out = python_list()
+            for pos, part in enumerate(node.values):
+                lead = join if pos else prefix
+                nested = isinstance(part, _urm_ast.BoolOp)
+                if nested:
+                    lead = (lead + u" (").lstrip()
+                child = _urmn_rule(part, snapshot, lead)
+                if child is None:
+                    return None
+                out.extend(child)
+                if nested:
+                    out.append(_urmn_token("operator", u")"))
+            return out
+        if isinstance(node, _urm_ast.UnaryOp) and isinstance(node.op, _urm_ast.Not):
+            lead = (prefix + u" NOT").lstrip()
+            if isinstance(node.operand, _urm_ast.BoolOp):
+                child = _urmn_rule(node.operand, snapshot, lead + u" (")
+                return child + [_urmn_token("operator", u")")] if child is not None else None
+            return _urmn_rule(node.operand, snapshot, lead)
+
+        out = python_list([_urmn_token("operator", prefix)]) if prefix else python_list()
+        if isinstance(node, _urm_ast.Compare):
+            first = _urmn_operand_tokens(node.left, snapshot)
+            if not first:
+                return None
+            out.extend(first)
+            for op, ref in zip(node.ops, node.comparators):
+                operator = _URMN_COMPARE.get(type(op).__name__)
+                if operator is None:
+                    return None
+                terms = _urmn_operand_tokens(ref, snapshot)
+                if not terms:
+                    return None
+                if len(terms) == 1 and terms[0][0] == "rule":
+                    out.append(_urmn_token("rule", operator + u" " + terms[0][1]))
+                else:
+                    out.append(_urmn_token("rule", operator))
+                    out.extend(terms)
+            return out
+
+        tokens = _urmn_operand_tokens(node, snapshot)
+        return out + tokens if tokens else None
+
+    def _urmn_same_code(a, b):
+        return all(getattr(a, field) == getattr(b, field)
+                   for field in ("co_code", "co_names", "co_consts", "co_varnames",
+                                 "co_freevars", "co_cellvars", "co_argcount"))
+
+    def _urmn_helper_source(fn):
+        """Reconcile the direct live function with a unique authored block.
+        A nearest-name or basename match alone does not establish a return."""
+        code = fn.__code__
+        sources = _urmsg_defs().get(_urmsg_file(code.co_filename), ())
+        found = None
+        for line, source in sources:
+            if not line <= code.co_firstlineno < line + source.count(u"\n") + 1:
+                continue
+            tree = _urmsg_tree(source)
+            if tree is None:
+                continue
+            for stmt in tree.body:
+                if not isinstance(stmt, _urm_ast.FunctionDef) or stmt.name != code.co_name:
+                    continue
+                if line + stmt.lineno - 1 != code.co_firstlineno or stmt.decorator_list:
+                    continue
+                try:
+                    compiled = renpy.python.py_compile(source, "exec", code.co_filename, line, cache=False)
+                except Exception:
+                    continue
+                if any(type(inner) is type(code) and inner.co_name == stmt.name and
+                       _urmn_same_code(inner, code) for inner in compiled.co_consts):
+                    if found is not None:
+                        return None
+                    found = stmt
+        return found
+
+    def _urmn_call(node, snapshot):
+        """The literal return and proved mutations of a straight-line helper."""
+        if not isinstance(node, _urm_ast.Call) or not isinstance(node.func, _urm_ast.Name):
+            return _URMN_UNKNOWN, ()
+        if node.args or node.keywords or getattr(node, "starargs", None) or getattr(node, "kwargs", None):
+            return _URMN_UNKNOWN, ()
+        bindings = vars(renpy.store)
+        fn = bindings.get(node.func.id)
+        if type(fn) is not _urmsg_types.FunctionType or _urmsg_game_fn(fn) is not fn:
+            return _URMN_UNKNOWN, ()
+        if (fn.__globals__ is not bindings or fn.__closure__ or
+                "__wrapped__" in fn.__dict__ or fn.__name__ != node.func.id):
+            return _URMN_UNKNOWN, ()
+        body = _urmn_helper_source(fn)
+        if (body is None or len(body.body) > 20 or fn.__code__.co_argcount or
+                getattr(fn.__code__, "co_kwonlyargcount", 0) or
+                not isinstance(body.body[-1], _urm_ast.Return)):
+            return _URMN_UNKNOWN, ()
+        known, value = _urmsg_literal(body.body[-1].value)
+        if not known or _urmn_primitive(value) is _URMN_UNKNOWN:
+            return _URMN_UNKNOWN, ()
+        # Validate every operation against the actual primitive it reads.
+        effects = python_list()
+        state = python_dict(snapshot)
+        if bindings.get("store") is not renpy.store:
+            return _URMN_UNKNOWN, ()
+        for stmt in body.body[:-1]:
+            target = (stmt.target if isinstance(stmt, _urm_ast.AugAssign) else
+                      stmt.targets[0] if isinstance(stmt, _urm_ast.Assign) and len(stmt.targets) == 1 else None)
+            if not isinstance(target, _urm_ast.Attribute) or _urmn_name(target) is None:
+                return _URMN_UNKNOWN, ()
+            effect = _urmn_write(stmt, state)
+            if not effect or state.get(_urmn_name(target)) is _URMN_UNKNOWN:
+                return _URMN_UNKNOWN, ()
+            effects.append(effect)
+        snapshot.update(state)
+        return value, tuple(effects)
+
+    def _urmn_write(stmt, snapshot):
+        delta = isinstance(stmt, _urm_ast.AugAssign)
+        if delta:
+            target = stmt.target
+        elif isinstance(stmt, _urm_ast.Assign) and len(stmt.targets) == 1:
+            target = stmt.targets[0]
+        else:
+            return ()
+        name = _urmn_name(target)
+        if name is None:
+            return ()
+        old = _urmn_read(name, snapshot)
+        value = _urmn_operand(stmt.value, snapshot)
+        snapshot[name] = _URMN_UNKNOWN
+        if value is _URMN_UNKNOWN:
+            return ()
+        out = python_list([_urmn_token("variable", name, name)])
+        if delta:
+            if (type(value) not in _URMN_NUMBERS or not isinstance(stmt.op, (_urm_ast.Add, _urm_ast.Sub))
+                    or (old is not _URMN_UNKNOWN and type(old) not in _URMN_NUMBERS)):
+                return ()
+            step = value if isinstance(stmt.op, _urm_ast.Add) else -value
+            if old is not _URMN_UNKNOWN:
+                snapshot[name] = old + step
+            sign = u"\u2212" if step < 0 else u"+"
+            out.append(_urmn_token("loss" if step < 0 else "gain", sign + u"%s" % abs(step)))
+        else:
+            snapshot[name] = value
+            if old is not _URMN_UNKNOWN:
+                out.append(_urmn_token("current", _urmn_value_words(old)))
+                out.append(_urmn_token("arrow", u"\u2192"))
+            out.append(_urmn_token("set", _urmn_value_words(value)))
+        return ("effect", tuple(out))
+
+    def _urmn_python(stmt, snapshot):
+        if isinstance(stmt, _urm_ast.Assign) and isinstance(stmt.value, _urm_ast.Call):
+            value, effects = _urmn_call(stmt.value, snapshot)
+            if value is _URMN_UNKNOWN or len(stmt.targets) != 1:
+                target = _urmn_name(stmt.targets[0]) if len(stmt.targets) == 1 else None
+                if target is not None:
+                    snapshot[target] = _URMN_UNKNOWN
+                return effects
+            parsed = _urm_ast.Assign(targets=stmt.targets, value=_urm_ast.parse(repr(value), mode="eval").body)
+            assigned = _urmn_write(parsed, snapshot)
+            return ((assigned,) if assigned else ()) + effects
+        effect = _urmn_write(stmt, snapshot)
+        return (effect,) if effect else ()
+
+    def _urmn_guard(node, start, dim, depth, room):
+        taken = False
+        remaining = python_dict(start)
+        possible = python_list()
+        groups = python_list()
+        for at, (cond, block) in enumerate(node.entries):
+            current = python_dict(remaining)
+            fallback = _urmsg_is_else(cond)
+            tree = _urmp_parse(cond)
+            before = taken
+            lead = u"ELSE" if fallback else u"ELSE IF" if at else u"IF"
+            terms, truth, on_check = _urmn_predicate(tree, current, lead)
+            if fallback:
+                truth = True
+                terms = (_urmn_token("operator", lead),)
+            inactive = dim or before is True or truth is False
+            if before is not True:
+                if truth is None:
+                    _urmn_forget_snapshot(current)
+                    taken = None
+                elif truth:
+                    taken = True
+                remaining = python_dict(current)
+            if not terms:
+                terms = (_urmn_token("operator", lead), _urmn_token("rule", u"Condition"))
+            effects, known = _urmn_effects(block, current, inactive, depth + 1, room)
+            if before is not True and truth is not False:
+                possible.append(current)
+            groups.extend(on_check)
+            if effects:
+                groups.append(("guard", tuple(terms), inactive, effects))
+        if taken is not True:
+            possible.append(remaining)
+        return groups, possible
+
+    def _urmn_effects(block, snapshot, dim=False, depth=0, room=None):
+        """Read each lexical write in source order, including equal assignments."""
+        room = [180] if room is None else room
+        if depth > 12:
+            return (), False
+        out = python_list()
+        sourced = True
+        for node in block or ():
+            room[0] -= 1
+            if room[0] < 0:
+                return tuple(out), False
+            k = _urmsg_kind(node)
+            if k == _URMSG_K_PY:
+                tree = _urmsg_tree(getattr(node.code, "source", u""))
+                if tree is None:
+                    sourced = False
+                    _urmn_forget_snapshot(snapshot)
+                    continue
+                for stmt in tree.body:
+                    effects = _urmn_python(stmt, snapshot)
+                    out.extend(effects)
+                    if not effects and not isinstance(stmt, _urm_ast.Pass):
+                        sourced = False
+                        _urmn_forget_snapshot(snapshot)
+            elif k == _URMSG_K_IF:
+                groups, possible = _urmn_guard(node, snapshot, dim, depth, room)
+                out.extend(groups)
+                if possible:
+                    names = python_set(n for branch in possible for n in branch)
+                    snapshot.clear()
+                    for name in names:
+                        candidates = [_urmn_read(name, env) for env in possible]
+                        one = candidates[0]
+                        snapshot[name] = one if all(type(v) is type(one) and v == one
+                                                    for v in candidates) else _URMN_UNKNOWN
+            elif k == _URMSG_K_JUMP:
+                target = node.target
+                call_effects = ()
+                if node.expression:
+                    target, call_effects = _urmn_call(_urmp_parse(target), snapshot)
+                if type(target) in _urmsg_texts:
+                    label = config.label_overrides.get(target, target)
+                    found = renpy.game.script.namemap.get(label)
+                    if isinstance(found, renpy.ast.Label):
+                        offer = _urm_replay_offer(target, label)
+                        out.append(("jump", (_urmn_token("jump", u"Jump:"),
+                                             _urmn_token("replay" if offer else "destination", label, offer))))
+                out.extend(call_effects)
+                sourced = False
+            elif k in (_URMSG_K_CALL, _URMSG_K_USER, _URMSG_K_WHILE):
+                sourced = False
+                _urmn_forget_snapshot(snapshot)
+        return tuple(out), sourced
+
+    def _urmn_local_next(node):
+        """Read the same translation the engine will use, without executing it."""
+        translator = renpy.game.script.translator
+        if type(node).__name__ == "Translate":
+            next_node = translator.lookup_translate(node.identifier, getattr(node, "alternate", None))
+            return next_node[0] if isinstance(next_node, tuple) else next_node
+        if type(node).__name__ == "TranslateSay":
+            language = renpy.game.preferences.language
+            if language is not None and getattr(node, "language", None) is None:
+                next_node, translated = translator.lookup_translate(node.identifier, node.alternate)
+                if translated:
+                    return next_node
+        return node
+
+    def _urmn_count(start, join):
+        """The certified tallies to the common line, or None for an unproved join.
+
+        An individual tally can be None even when all routes rejoin.
+        """
+        if join is None or start is None:
+            return None
+        visited = python_set()
+        work = [200]
+
+        def walk(node, returns=()):
+            key = id(node), returns
+            if node is join and not returns:
+                return 0, 0
+            if node is None or key in visited or work[0] <= 0:
+                return None
+            work[0] -= 1
+            visited.add(key)
+            try:
+                return descend(node, returns)
+            finally:
+                visited.remove(key)
+
+        def descend(node, returns):
+            k = _urmsg_kind(node)
+            name = type(node).__name__
+            if name in ("Translate", "TranslateSay"):
+                selected = _urmn_local_next(node)
+                if selected is not node:
+                    return walk(selected, returns)
+            if k == _URMSG_K_SAY:
+                result = walk(node.next, returns)
+                if result is None:
+                    return None
+                lines, picks = result
+                return (None if lines is None else 1 + lines), picks
+            if k == _URMSG_K_RET:
+                if not returns or getattr(node, "expression", None):
+                    return None
+                return walk(returns[-1], returns[:-1])
+            if k in (_URMSG_K_JUMP, _URMSG_K_CALL):
+                # An input-dependent or unresolved target cannot prove a join.
+                fact = _urmsg_fact(node)
+                if fact.dyn or fact.target is None:
+                    return None
+                if k == _URMSG_K_CALL:
+                    returns += (node.next,)
+                return walk(fact.target, returns)
+            if k == _URMSG_K_IF:
+                routes = python_list()
+                for condition, block in node.entries:
+                    # These facts are cached ahead of the menu. Only
+                    # store-independent truth can prune a future route.
+                    truth = _urmn_test(_urmp_parse(condition), {None: _URMN_UNKNOWN})
+                    if truth is not False:
+                        routes.append(walk(block[0] if block else node.next, returns))
+                    if truth is True:
+                        break
+                else:
+                    routes.append(walk(node.next, returns))
+                if None in routes:
+                    return None
+                # A game check is not a player choice. Only the tallies
+                # that agree on all possible routes describe what follows.
+                return tuple(values[0] if all(value == values[0] for value in values) else None
+                             for values in zip(*routes))
+            if k == _URMSG_K_MENU:
+                # The native game has not shown this later choice. Every
+                # unconditional menu arm belongs to a normal native Menu.
+                if getattr(node, "set", None) or not _urmn_simple_presenter(node):
+                    return None
+                if not all(_urmsg_no_test(cond) for _words, cond, block in node.items if block):
+                    return None
+                routes = [walk(item, returns) for item in _urmsg_flow(node)]
+                shared = _urmn_route_max(routes)
+                if shared is None:
+                    return None
+                lines, picks = shared
+                return lines, None if picks is None else picks + 1
+            if k == _URMSG_K_PY:
+                if _urmsg_fact(node).dyn or len(_urmsg_flow(node)) != 1:
+                    return None
+            if k in (_URMSG_K_USER, _URMSG_K_WHILE):
+                return None
+            return walk(getattr(node, "next", None), returns)
+
+        try:
+            return walk(start)
+        except (AttributeError, IndexError, TypeError):
+            return None
+
+    def _urmn_native_menu_name(menu):
+        """The screen chosen by the native ADV presentation call."""
+        args = getattr(getattr(menu, "arguments", None), "arguments", ())
+        if config.menu_arguments_callback is not None or store.menu is not renpy.display_menu:
+            return None
+        if not args:
+            return "choice"
+        if len(args) != 1 or args[0][0] != "screen":
+            return None
+        known, name = _urmsg_literal(_urmp_parse(args[0][1]))
+        return name if known and type(name) in _urmsg_texts else None
+
+    def _urmn_presenter(menu):
+        """(name, literal exclusions) for a fully understood native presenter."""
+        name = _urmn_native_menu_name(menu)
+        if name is None:
+            return None
+        screen = renpy.display.screen.get_screen_variant(name)
+        if screen is None:
+            return None
+        cache = _urm_kept("corner_presenters", python_dict)
+        if screen not in cache:
+            cache[screen] = _urmn_presenter_exclusions(screen.ast)
+        excluded = cache[screen]
+        return (name, excluded) if excluded is not None else None
+
+    def _urmn_presenter_exclusions(ast):
+        # Prove the entire presenter has exactly one ordinary textbutton per
+        # surviving native item. No arbitrary expressions, use, extra rows,
+        # transforms or control flow can stand in for this narrow shape.
+        def only(node):
+            children = getattr(node, "children", None)
+            return children[0] if children and len(children) == 1 else None
+
+        box = only(ast)
+        if (getattr(box, "displayable", None) is not renpy.display.layout.MultiBox
+                or box.default_keywords != {"layout": "vertical"} or box.positional
+                or any(key not in ("xpos", "ypos", "spacing") or
+                       type(_urmsg_literal(_urmp_parse(value))[1]) is not int
+                       for key, value in box.keyword)):
+            return None
+        loop = only(box)
+        if (type(loop).__name__ != "SLFor" or loop.expression != "items" or loop.keyword
+                or loop.index_expression not in (None, loop.variable + ".caption")):
+            return None
+        row = only(loop)
+        field = loop.variable + ".caption"
+        excluded = ()
+        if type(row).__name__ == "SLIf":
+            if len(row.entries) != 1:
+                return None
+            text, block = row.entries[0]
+            test = _urmp_parse(text)
+            if (not isinstance(test, _urm_ast.Compare) or len(test.ops) != 1
+                    or _urmsg_name(test.left) != field):
+                return None
+            right = test.comparators[0]
+            if isinstance(test.ops[0], _urm_ast.NotEq):
+                operands = (right,)
+            elif isinstance(test.ops[0], _urm_ast.NotIn) and isinstance(right, (_urm_ast.Tuple, _urm_ast.List)):
+                operands = right.elts
+            else:
+                return None
+            excluded = tuple(_urmsg_literal(term)[1] for term in operands)
+            if any(type(value) not in _urmsg_texts for value in excluded):
+                return None
+            row = only(block)
+        if (getattr(row, "displayable", None) is not renpy.ui._textbutton or
+                tuple(row.positional) != (field,) or row.children or
+                tuple(row.keyword) != (("action", loop.variable + ".action"),)):
+            return None
+        return excluded
+
+    def _urmn_simple_presenter(menu):
+        if not getattr(menu, "arguments", None) and renpy.display.screen.get_screen_variant("choice") is None:
+            return store.menu is renpy.display_menu
+        presenter = _urmn_presenter(menu)
+        return presenter is not None and not presenter[1]
+
+    def _urmn_filter_screen(menu):
+        presenter = _urmn_presenter(menu)
+        if presenter is None or not presenter[1]:
+            return None
+        name, excluded = presenter
+        live = renpy.get_screen(name, layer=config.choice_layer)
+        if (type(live) is not renpy.display.screen.ScreenDisplayable or not live.transient or
+                live.screen is not renpy.display.screen.get_screen_variant(name)):
+            return None
+        return live, excluded
+
+    def _urmn_passive_picture(d):
+        if type(d) is renpy.display.motion.Transform and d.function is None:
+            d = d.child
+        # Ren'Py uses Frame or one of two Tile implementations for its own checkerboard.
+        if type(d) in (renpy.display.imagelike.Frame, renpy.display.im.Tile):
+            d = d.image
+        elif type(d) is renpy.display.layout.Tile:
+            d = d.child
+        return type(d) in (renpy.display.im.Image, renpy.display.layout.Null, renpy.display.imagelike.Solid)
+
+    def _urmn_filter_scene(scene, live):
+        """Allow a single choice producer on the stock scene surfaces we understand."""
+        if config.layer_clipping.get(live.layer):
+            return False
+        if any(fn is not _skip_indicator and not _urm_is_nonchoice_surface(fn)
+               for fn in config.overlay_functions) or config.window_overlay_functions:
+            return False
+        if any(type(d) is not renpy.display.behavior.Keymap and not _urm_is_nonchoice_surface(d)
+               and not _urmn_passive_picture(d)
+               for d in config.underlay):
+            return False
+        for transforms in (scene.layer_at_list, getattr(scene, "camera_list", {})):
+            if any(at for _time, at in transforms.values()):
+                return False
+        for layer, entries in scene.layers.items():
+            for entry in entries:
+                d = entry.displayable
+                if d is live or _urm_is_nonchoice_surface(d):
+                    continue
+                if (layer == _urmi_layer and entry.tag in ("urm_corner", "urmh_button") and
+                        type(d) is renpy.display.screen.ScreenDisplayable and
+                        d.screen is renpy.display.screen.get_screen_variant(entry.tag)):
+                    continue
+                if not _urmn_passive_picture(d):
+                    return False
+        return True
+
+    def _urmn_hidden(menu):
+        """A literal omission corroborated by the actual controls after rendering."""
+        spec = _urmn_filter_screen(menu)
+        context = renpy.game.context()
+        if spec is None or not _urmn_filter_scene(context.scene_lists, spec[0]):
+            return ()
+        live, excluded = spec
+        location = context.current
+        items = live.scope.get("items", ())
+        entry = getattr(renpy.exports, "MenuEntry", None)
+        kept, rejected = python_dict(), python_set()
+        for item in items:
+            if type(item) is not entry:
+                return ()
+            action = item.action
+            if (type(action) is not renpy.ui.ChoiceReturn or action.location is not location
+                    or type(item.caption) not in _urmsg_texts or type(action.value) is not int
+                    or not 0 <= action.value < len(menu.items)):
+                return ()
+            if item.caption in excluded:
+                rejected.add(action.value)
+            else:
+                kept[action.value] = action
+        if not kept or not rejected:
+            return ()
+        seen = python_set()
+        for focus in renpy.display.focus.focus_list:
+            if type(focus.widget) is not renpy.display.behavior.Button:
+                continue
+            action = focus.widget.action
+            if (type(action) is not renpy.ui.ChoiceReturn or action.location is not location or
+                    type(action.value) is not int):
+                continue
+            if action.value in rejected:
+                return ()
+            if (focus.screen is live and kept.get(action.value) is action and focus.x is not None and
+                    focus.w > 0 and focus.h > 0 and 0 <= focus.x <= config.screen_width - focus.w and
+                    0 <= focus.y <= config.screen_height - focus.h):
+                seen.add(action.value)
+        return rejected if len(seen) == len(kept) else ()
+
+    class _URMNFilterFrame(renpy.display.core.Displayable):
+        """One refresh after native controls have entered the rendered focus list."""
+
+        def __init__(self):
+            super(_URMNFilterFrame, self).__init__()
+            self.remaining = 2
+
+        def render(self, width, height, st, at):
+            if self.remaining:
+                self.remaining -= 1
+                if self.remaining:
+                    renpy.redraw(self, 0)
+                else:
+                    menu = _urm_menu_here()
+                    if menu is not None and _urmn_hidden(menu):
+                        renpy.restart_interaction()
+            return renpy.Render(0, 0)
+
+    def _urmn_filter_frame():
+        menu = _urm_menu_here()
+        spec = _urmn_filter_screen(menu) if menu is not None else None
+        if spec is None or not _urmn_filter_scene(renpy.game.context().scene_lists, spec[0]):
+            return None
+        live = spec[0]
+        state = _urm_kept("corner_filter_frame", python_dict)
+        if state.get("screen") is not live:
+            state["screen"] = live
+            state["frame"] = _URMNFilterFrame()
+        return state["frame"]
+
+    def _urmn_route_max(routes):
+        if not routes or None in routes:
+            return None
+        if any(lines is None for lines, _picks in routes):
+            return None, None
+        longest = max(lines for lines, _picks in routes)
+        picks = python_set(picks for lines, picks in routes if lines == longest)
+        return longest, next(iter(picks)) if len(picks) == 1 else None
+
+    def _urmn_authored_choices(menu):
+        return tuple((i, words, cond, block) for i, (words, cond, block) in
+                     enumerate(menu.items) if block)
+
+    def _urmn_choice_counts_steps(menu, authored=None):
+        language = renpy.game.preferences.language
+        count_key = (menu, language, id(store.menu), id(config.menu_arguments_callback))
+        cache = _urm_kept("corner_counts", python_dict)
+        counts = cache.get(count_key)
+        if counts is None:
+            counts = python_list()
+            choices = authored if authored is not None else _urmn_authored_choices(menu)
+            for _i, _w, _c, block in choices:
+                if renpy.game.preferences.language != language:
+                    yield _URMSGDone(None)
+                    return
+                counts.append(_urmn_count(block[0], menu.next))
+                yield None
+            # A number belongs to a common continuation of all alternatives.
+            counts = (None,) * len(counts) if None in counts else tuple(counts)
+            if len(cache) > 300:
+                cache.clear()
+            cache[count_key] = counts
+        yield _URMSGDone(counts)
+
+    def _urmn_choose_model(menu):
+        authored = _urmn_authored_choices(menu)
+        hidden = _urmn_hidden(menu)
+        counts = _urmsg_drain(_urmn_choice_counts_steps(menu, authored)) or (None,) * len(authored)
+        rows = python_list()
+        has_change = False
+        empty = python_set()
+        for (i, words, cond, block), count in zip(authored, counts):
+            snapshot = python_dict()
+            effects, sourced = _urmn_effects(block, snapshot)
+            if not effects and sourced and count == (0, 0) and len(block) == 1:
+                empty.add(i)
+            has_change |= bool(effects)
+            if not _urmsg_no_test(cond):
+                terms = _urmn_rule(_urmp_parse(cond), {}, u"IF")
+                if terms:
+                    effects = (("rule", tuple(terms)),) + effects
+            caption = _urmm_source_choice_title(words)
+            rows.append((caption, count, "hidden" if i in hidden else None, False, effects,
+                         None, i))
+        if has_change and empty:
+            note = ("note", (_urmn_token("note", u"No value changes"),))
+            rows = [row[:4] + (row[4] + (note,),) + row[5:] if row[-1] in empty else row for row in rows]
+        return tuple(rows)
+
+    # Geometry below is in the approved 800 x 600 reference space. Select
+    # the Windows-installed face once, with the kit face on other hosts.
+    _URMN_HOST_FONT_FILES = (
+        ("regular", "segoeui.ttf"),
+        ("bold", "segoeuib.ttf"),
+    )
+    _URMN_HOST_FONT_ROOT = "urmplus/fonts/native-corner/"
+
+    def _urmn_host_fonts():
+        import io
+        import os
+        import sys
+
+        names = python_dict(URMK_FONTS)
+        windir = os.environ.get("WINDIR") if sys.platform == "win32" else None
+        if not windir:
+            return names
+        files = python_dict()
+        for face, leaf in _URMN_HOST_FONT_FILES:
+            path = os.path.join(windir, "Fonts", leaf)
+            try:
+                with io.open(path, "rb"):
+                    pass
+            except IOError:
+                continue
+            alias = _URMN_HOST_FONT_ROOT + leaf
+            names[face] = alias
+            files[alias] = (path, URMK_FONTS[face])
+        if not files:
+            return names
+        previous = getattr(config, "file_open_callback", None)
+
+        def load(name):
+            requested = files.get(name)
+            if requested is None:
+                return previous(name) if previous is not None else None
+            path, fallback = requested
+            try:
+                return io.open(path, "rb")
+            except IOError:
+                return renpy.loader.load(fallback)
+
+        config.file_open_callback = load
+        return names
+
+    _URMN_FONTS = python_dict()
+
+    # ink, optional fill, size, bold
+    _URMN_STYLE = {
+        "header": ("#162d37", None, 17, True),
+        "heading": ("#162d37", None, 16, True),
+        "body": ("#162d37", None, 15, False),
+        "hidden": ("#53626a", None, 13, True),
+        "tool": ("#065970", None, 12, True),
+        "variable": ("#065970", None, 15, False),
+        "current": ("#344696", None, 15, False),
+        "arrow": ("#475963", None, 15, False),
+        "inactive": ("#53626a", None, 15, False),
+        "empty": ("#53626a", None, 12, False),
+        "gain": ("#005b43", "#bce8d1", 15, False),
+        "loss": ("#942e43", "#f6b8c4", 15, False),
+        "set": ("#643385", "#e8d5f2", 15, False),
+        "rule": ("#784907", None, 15, False),
+        "operator": ("#784907", None, 13, True),
+        "met": ("#005b43", "#b5e2cc", 13, True),
+        "unmet": ("#942e43", "#f6b8c4", 13, True),
+        "next": ("#005b43", "#c7e8d6", 11, True),
+        "lines": ("#144f82", "#d5e8f8", 12, True),
+        "jump": ("#854320", None, 15, True),
+        "replay": ("#243e91", None, 15, False),
+        "destination": ("#243e91", None, 15, False),
+        "note": ("#475963", None, 14, False),
+        "chevron": ("#475963", None, 16, True),
+    }
+    _URMN_LEGEND = (
+        ("variable", u"Variable"), ("current", u"Current"), ("gain", u"+ Gain"),
+        ("loss", u"\u2212 Loss"), ("set", u"\u2192 Set"), ("rule", u"IF Rule"),
+        ("met", u"Met"), ("unmet", u"Unmet"), ("next", u"Next branch"),
+        ("jump", u"Jump"), ("replay", u"Replay link"),
+        ("inactive", u"Inactive"), ("lines", u"Lines"), ("empty", u"\u2014 Unverified"),
+    )
+    _URMN_DIVIDER = "#a9b8be"
+
+    def _urmn_scale():
+        return min(config.screen_width / 800.0, config.screen_height / 600.0)
+
+    def _urmn_row_tip(kind, at):
+        # Heading and Take share a focus cue. Moving between the two keeps
+        # the engine's tooltip stable, including when keyboard focus moves.
+        return u"%s %d" % (kind, at)
+
+    def _urmn_px(amount):
+        return int(round(amount * _urmn_scale()))
+
+    def _urmn_text(words, role, dim=False, legend=False):
+        c, _fill, size, bold = _URMN_STYLE[role]
+        scale = urmk_look.text / 1.25
+        if legend:
+            size, bold = 11, True
+        px = max(1, _urmn_px(size * scale))
+        ink = _URMN_STYLE["inactive"][0] if dim else c
+        if not _URMN_FONTS:
+            _URMN_FONTS.update(_urmn_host_fonts())
+        font = _URMN_FONTS["bold" if bold else "regular"]
+        cache = _urm_kept("corner_words", python_dict)
+        gen = _urmk_word_gen()
+        if gen != cache.get("generation") or len(cache) >= 2500:
+            cache.clear()
+            cache["generation"] = gen
+        key = (words, ink, px, font)
+        text = cache.get(key)
+        if text is None:
+            word = urmk_word(urm_map_esc(words), style="urmk_s", font=font, size=px, color=ink,
+                             hover_color="#095b8b", min_width=0, line_leading=0, line_spacing=0,
+                             hinting="none")
+            w, h = word.size()
+            placement = word.get_layout()
+            baseline = getattr(placement, "baseline", px)
+            text = cache[key] = (int(round(w)), int(round(h)), int(round(baseline)), word)
+        return text
+
+    def _urmn_shell():
+        cache = _urm_kept("corner_paint", python_dict)
+        radius = max(1, _urmn_px(9))
+        side = 2 * radius + 4
+        key = (side, _urmn_px(1), _urmn_px(3))
+        if key in cache:
+            return cache[key]
+
+        down, right = _urmn_px(3), _urmn_px(1)
+        sigma = max(0.5, _urmn_scale() * 3)
+        reach = int(round(sigma * 3))
+        inset = (reach, max(0, reach - down), reach + right, reach + down)
+        x, y, extra_right, extra_bottom = inset
+        w, h = x + side + extra_right, y + side + extra_bottom
+        bounds = x, y, x + side, y + side
+        one = max(1, _urmn_px(1))
+
+        def pixel(i, j):
+            at_x, at_y = i + .5, j + .5
+            distance = _urmk_distance(at_x, at_y, bounds, radius)
+            cover = _urmk_cover(distance)
+            edge = cover - _urmk_cover(distance + one)
+            shadow_at = _urmk_distance(at_x - right, at_y - down, bounds, radius)
+            shadow = .5 * _urmk_math.erfc(shadow_at / (sigma * _urmk_math.sqrt(2.0)))
+            r, g, b, a = _urmk_lay((10, 22, 32, 115), shadow, 0., 0., 0., 0.)
+            r, g, b, a = _urmk_lay((234, 238, 239, 239), cover, r, g, b, a)
+            r, g, b, a = _urmk_lay((250, 253, 253, 255), edge, r, g, b, a)
+            if a <= 0.:
+                return 0, 0, 0, 0
+            return tuple(int(round(channel * 255 / a)) for channel in (r, g, b)) + (int(round(a * 255)),)
+
+        png = _urmk_png(w, h, pixel, True)
+        picture = Frame(im.Data(png, "mrm_corner_%s_%s_%s.png" % key),
+                        x + radius, y + radius, extra_right + radius, extra_bottom + radius)
+        cache[key] = picture, inset
+        return cache[key]
+
+    def _urmn_count_words(count):
+        if count is None or count[0] is None:
+            return "empty", u"\u2014"
+        lines, decisions = count
+        if lines == 0 and not decisions:
+            return "empty", u"No lines"
+        if lines > 20:
+            return "lines", u"Scene"
+        words = u"%d %s" % (lines, u"line" if lines == 1 else u"lines") if lines else u"No lines"
+        if decisions:
+            words += u" \u00b7 %d %s" % (decisions, u"choice" if decisions == 1 else u"choices")
+        return "lines", words
+
+    def _urmn_body_parts(records, depth=0, dim=False):
+        for record in records:
+            if record[0] == "guard":
+                for part in _urmn_body_parts(record[3], depth + 1, dim or record[2]):
+                    yield part
+            yield record[1], depth, dim or (record[0] == "guard" and record[2])
+
+    def _urmn_roles(rows):
+        used = python_set()
+        for _heading, count, status, green, records, _take, _pos in rows:
+            if status:
+                used.add(status)
+            if green:
+                used.add("next")
+            count_role, count_words = _urmn_count_words(count)
+            if count_words != u"No lines":
+                used.add(count_role)
+            for tokens, _depth, dim in _urmn_body_parts(records):
+                if dim:
+                    used.add("inactive")
+                for role, _words, _operand in tokens:
+                    if dim and role not in ("variable", "current", "operator", "rule"):
+                        continue
+                    used.add("rule" if role == "operator" else role)
+        return tuple((role, label) for role, label in _URMN_LEGEND if role in used)
+
+    def _urmn_advance(token):
+        return _urmn_text(token[1], token[0])[0]
+
+    def _urmn_gap(previous, token):
+        return _urmn_px(17 if previous in ("gain", "loss", "set") and token[0] == "variable" else 6)
+
+    def _urmn_measure(tokens):
+        w, prev = 0, None
+        for token in tokens:
+            if prev is not None:
+                w += _urmn_gap(prev, token)
+            w += _urmn_advance(token)
+            prev = token[0]
+        return w
+
+    def _urmn_word_wrap(words, role, room):
+        """Measured wrapping, keeping every character of an overwide word."""
+        lines = python_list()
+        line = u""
+        for word in words.split():
+            both = line + u" " + word if line else word
+            if _urmn_text(both, role)[0] <= room:
+                line = both
+                continue
+            if line:
+                lines.append(line)
+            while len(word) > 1 and _urmn_text(word, role)[0] > room:
+                lo, hi = 1, len(word)
+                while lo + 1 < hi:
+                    middle = (lo + hi) // 2
+                    if _urmn_text(word[:middle], role)[0] <= room:
+                        lo = middle
+                    else:
+                        hi = middle
+                lines.append(word[:lo])
+                word = word[lo:]
+            line = word
+        if line:
+            lines.append(line)
+        return lines
+
+    class _URMNLayout(python_object):
+        """Measured positions for one card. Children are plain render commands."""
+
+        def __init__(self, kind, rows, muted):
+            self.kind = kind
+            self.body = python_list()
+            self.header = python_list()
+            self.footer = python_list()
+            self.parts = self.header
+            self.pad = _urmn_px(12)
+            self.width = self.measure_width(rows)
+            self.right = self.width - self.pad
+            self.height = 0
+            self.draw_header(muted)
+            self.parts = self.body
+            self.draw_rows(rows)
+            self.body_h = self.height
+            self.parts = self.footer
+            self.draw_legend(_urmn_roles(rows))
+            self.full_h = self.height
+            self.header_h = _urmn_px(35)
+            max_h = config.screen_height - _urmn_top() - _urmn_px(12)
+            self.viewport_h = max(_urmn_px(50), min(self.body_h - self.header_h,
+                max_h - self.header_h - (self.full_h - self.body_h)))
+            self.height = self.full_h - max(0, self.body_h - self.header_h - self.viewport_h)
+
+        def measure_width(self, rows):
+            width = _urmn_px(395 if self.kind == "paths" else 320)
+            for title, count, _status, _green, records, _take, _pos in rows:
+                count_role, count_text = _urmn_count_words(count)
+                width = max(width, _urmn_text(title, "heading")[0] +
+                            _urmn_text(count_text, count_role)[0] + _urmn_px(74))
+                for tokens, depth, _dim in _urmn_body_parts(records):
+                    if tokens and tokens[0][0] == "variable" and not any(
+                            item[0] in ("rule", "operator") for item in tokens):
+                        width = max(width, _urmn_measure(tokens) + _urmn_px(2 * 12 + 13 * depth + 15))
+            legend = _urmn_roles(rows)
+            span = sum(_urmn_text(label, role, legend=True)[0] + _urmn_px(14)
+                       for role, label in legend)
+            if span > _urmn_px(280):
+                # Keep clear glass to both sides of the linked destination key.
+                margin = 48 if any(role == "replay" for role, _label in legend) else 20
+                width = max(width, span + _urmn_px(margin))
+            return min(width, config.screen_width - 2 * self.pad)
+
+        def box(self, x, y, w, h, fill, radius=0):
+            self.parts.append(("box", x, y, w, h, fill, radius))
+
+        def word(self, x, y, role, words, dim=False, action=None, legend=False):
+            w, h, base, _d = _urmn_text(words, role, dim, legend)
+            self.parts.append(("word", x, y - base - _urmn_px(2), w, h, role, dim, legend, action, words))
+            return w
+
+        def pack(self):
+            # Screen scope is serialized with the game. Keep AST nodes,
+            # text displayables, and native actions out of that scope.
+            return (self.kind, self.width, self.height, self.header_h, self.body_h,
+                    self.viewport_h, self.full_h, tuple(self.header),
+                    tuple(self.body), tuple(self.footer))
+
+        def rule(self, y):
+            self.box(self.pad, y, self.right - self.pad, max(1, _urmn_px(1)), _URMN_DIVIDER)
+
+        def draw_header(self, mute_key):
+            ypos = _urmn_px(23)
+            self.word(self.pad, ypos, "header", u"Choices" if self.kind == "choices" else u"Check ahead")
+            tools = [(u"Code", ("code", self.kind)),
+                     (u"Story", ("story",)), (u"\u00d7", ("close", self.kind))]
+            if mute_key:
+                tools.insert(0, (u"Mute", ("mute", mute_key)))
+            x = self.right
+            space = _urmn_text(u"   ", "tool")[0]
+            for words, action in reversed(tools):
+                w = _urmn_text(words, "tool")[0]
+                x -= w
+                self.word(x, ypos, "tool", words, action=action)
+                x -= space
+            self.rule(_urmn_px(34))
+
+        def draw_rows(self, rows):
+            y = _urmn_px(61 if self.kind == "paths" else 60)
+            after_guard = False
+            has_guards = False
+            for title, count, status, green, records, take, pos in rows:
+                path = self.kind == "paths"
+                queued = path and take == "cancel"
+                left = self.pad + _urmn_px(6 if path else 0)
+                anchor = self.right - _urmn_px(18 if path else 1)
+                count_role, count_words = _urmn_count_words(count)
+                count_w = _urmn_text(count_words, count_role)[0]
+                if green:
+                    self.box(self.pad - _urmn_px(2), y - _urmn_px(19),
+                             self.right - self.pad + _urmn_px(4), _urmn_px(28), _URMN_STYLE["next"][1], 4)
+                if count_role == "lines":
+                    self.box(anchor - count_w - _urmn_px(9), y - _urmn_px(13),
+                             count_w + _urmn_px(9), _urmn_px(18), _URMN_STYLE["lines"][1], 3)
+                    self.word(anchor - count_w - _urmn_px(4), y, count_role, count_words)
+                else:
+                    self.word(anchor - count_w, y, count_role, count_words)
+                take_edge = anchor - count_w - _urmn_px(13)
+                action_word = u"Take queued" if queued else u"Take"
+                action_width = _urmn_text(action_word, "tool")[0] if take else 0
+                focus_end = take_edge - action_width if take else None
+                action = ("inspect" if path else "row", pos)
+                status_room = _urmn_px(64 if status else 14)
+                if take:
+                    status_room += action_width
+                wrap = _urmn_word_wrap(title, "heading", max(_urmn_px(35), anchor - count_w - left - status_room))
+                end = left
+                for idx, line in enumerate(wrap):
+                    span = action + (focus_end,) if idx == 0 and focus_end is not None else action
+                    end = left + self.word(left, y + idx * _urmn_px(21), "heading", line, action=span)
+                if status:
+                    label = {"met": u"Met", "unmet": u"Unmet", "hidden": u"Hidden"}[status]
+                    x = end + _urmn_px(6 if status == "hidden" else 12)
+                    w = _urmn_text(label, status)[0]
+                    fill = _URMN_STYLE[status][1]
+                    if fill:
+                        self.box(x - _urmn_px(4), y - _urmn_px(14), w + _urmn_px(8),
+                                 _urmn_px(20), fill, 3)
+                    self.word(x, y, status, label)
+                if path:
+                    self.word(self.right - _urmn_px(8), y, "chevron", u"\u203a", action=action)
+                if take:
+                    # On focus, uncovered by the count and independent from inspection.
+                    proof = _urmm_note_key("paths") if path else take
+                    prefix = ("take", self.kind, pos, proof, take_edge, y, queued, action_word)
+                    self.parts.append(prefix)
+                y += max(0, len(wrap) - 1) * _urmn_px(21)
+                if path:
+                    first_body = y + _urmn_px(31 if pos == rows[0][-1] else 30)
+                else:
+                    first_body = y + _urmn_px(28 if after_guard else 26)
+                after_guard = any(item[0] == "guard" for item in records)
+                has_guards |= after_guard
+                if records:
+                    y = self.draw_records(records, self.pad + (_urmn_px(5) if path else 0),
+                                          first_body)
+                if pos != rows[-1][-1]:
+                    multiple = y > first_body
+                    if path:
+                        margin, following = 15, (26 if multiple else 23)
+                    elif after_guard:
+                        margin, following = 31, 23
+                    else:
+                        stacked_writes = multiple and all(item[0] == "effect" for item in records)
+                        margin, following = (17 if stacked_writes else 12), 22
+                    y += _urmn_px(margin)
+                    self.rule(y)
+                    y += _urmn_px(following)
+            self.height = y + _urmn_px(26 if has_guards else 11 if self.kind == "paths" else 15)
+
+        def draw_records(self, records, left, y, dim=False, level=0):
+            plain = python_list()
+            last_y = y
+
+            def paint_pending(y):
+                if not plain:
+                    return y
+                shown = self.draw_inline(plain, left, y, dim)
+                del plain[:]
+                return shown + _urmn_px(26)
+
+            for record in records:
+                kind, tokens = record[:2]
+                if kind == "effect":
+                    mixed_loss = plain and plain[-1][0] == "loss" and tokens[-1][0] == "set"
+                    if plain and (mixed_loss or _urmn_measure(plain + python_list(tokens)) + _urmn_px(11) > self.right - left):
+                        y = paint_pending(y)
+                        if mixed_loss:
+                            y += _urmn_px(2)
+                    plain.extend(tokens)
+                    last_y = y
+                    continue
+                pending = bool(plain)
+                y = paint_pending(y)
+                if kind == "guard":
+                    if pending:
+                        y += _urmn_px(6 if level == 0 else 4)
+                    fading = dim or record[2]
+                    rail = left + _urmn_px(1 if level == 0 else 3)
+                    text = left + _urmn_px(10 if level == 0 else 13)
+                    top = y - _urmn_px(18)
+                    shown = self.draw_inline(tokens, text, y, fading)
+                    last_y = self.draw_records(record[3], text, shown + _urmn_px(28), fading, level + 1)
+                    nested = any(child[0] == "guard" for child in record[3])
+                    end = last_y + _urmn_px(21 if nested else 16)
+                    c = _URMN_STYLE["inactive" if fading else "rule"][0]
+                    self.box(rail, top, _urmn_px(5), max(1, _urmn_px(2)), c)
+                    self.box(rail, top, max(1, _urmn_px(2)), end - top, c)
+                    self.box(rail, end, _urmn_px(5), max(1, _urmn_px(2)), c)
+                    y = last_y + _urmn_px(30)
+                else:
+                    step = 24 if self.kind == "paths" and kind == "rule" else 26
+                    last_y = self.draw_inline(tokens, left, y, dim, step)
+                    y = last_y + _urmn_px(26)
+            if plain:
+                last_y = self.draw_inline(plain, left, y, dim)
+            return last_y
+
+        def draw_inline(self, tokens, left, y, dim, step=26):
+            x, previous = left, None
+            for role, words, operand in tokens:
+                token = role, words, operand
+                w = _urmn_advance(token)
+                if previous is not None:
+                    x += _urmn_gap(previous, token)
+                if x > left and (x + w > self.right or previous == "break"):
+                    x, y = left, y + _urmn_px(step)
+                if w > self.right - left:
+                    pieces = _urmn_word_wrap(words, role, self.right - left)
+                else:
+                    pieces = [words]
+                for idx, part in enumerate(pieces):
+                    if idx:
+                        x, y = left, y + _urmn_px(step)
+                    w = _urmn_text(part, role)[0]
+                    fill = _URMN_STYLE[role][1]
+                    if fill and not dim:
+                        self.box(x - _urmn_px(2), y - _urmn_px(15), w + _urmn_px(5),
+                                 _urmn_px(21), fill, 3)
+                    if role in ("variable", "replay"):
+                        ink = _URMN_STYLE["inactive" if dim else role][0]
+                        self.box(x, y + _urmn_px(2), w, max(1, _urmn_px(1)), ink)
+                    action = (role, operand) if role in ("variable", "replay") and operand else None
+                    self.word(x, y, role, part, dim, action)
+                x += w
+                previous = "break" if role == "operator" and words.endswith(u"(") else role
+            return y
+
+        def draw_legend(self, legend):
+            y = _urmn_px(20)
+            x = self.pad
+            if not legend:
+                return
+            self.rule(0)
+            for role, label in legend:
+                w = _urmn_text(label, role, legend=True)[0]
+                if x + w + _urmn_px(8) > self.right and x != self.pad:
+                    y += _urmn_px(20)
+                    x = self.pad
+                ink, fill = _URMN_STYLE[role][:2]
+                if fill:
+                    self.box(x, y - _urmn_px(12), w + _urmn_px(8), _urmn_px(17), fill, 3)
+                    self.word(x + _urmn_px(4), y, role, label, legend=True)
+                else:
+                    self.box(x, y - _urmn_px(6), _urmn_px(4), _urmn_px(4), ink)
+                    self.word(x + _urmn_px(7), y, role, label, legend=True)
+                x += w + _urmn_px(14)
+            self.height += y + _urmn_px(12)
+
+    def _urmn_top():
+        return max(_urmn_px(40), urmk_px(_URMM_CORNER[4] + URMH_BUTTON[1] + URMH_GAP)
+                   + urmh_under_px())
+
+    def urm_corner_view():
+        if not _urm_in_game():
+            return ()
+        cards = python_list()
+        menu = _urm_menu_here()
+        if menu is not None and _urm_setting("showChoicesNotification") and not urm_note_hidden("choices"):
+            rows = _urmn_choose_model(menu)
+            if rows:
+                cards.append(_URMNLayout("choices", rows, None).pack())
+        if _urm_setting("showPathsNotification") and not urm_note_hidden("paths"):
+            notice = _urmm_path_notice(_urm_gate_ahead(), _urm_ignored_names("path"), _urm_path_mutes())
+            if notice is not None:
+                chain, mute_key = notice
+                rows = _urmn_check_model(chain)
+                if rows:
+                    cards.append(_URMNLayout("paths", rows, mute_key).pack())
+        return tuple(cards)
+
+    def _urmn_open_arm(key, at):
+        if key != _urmm_note_key("paths"):
+            return None
+        chain = _urm_read_chain(_urm_gate_ahead())
+        if chain is None or not 0 <= at < len(chain.steps):
+            return None
+        kind, cond, payload = chain.steps[at]
+        lines = python_list()
+        if kind == "gate":
+            lines.append(u"if %s:" % cond)
+        elif kind == "else":
+            lines.append(u"else:")
+        _urmm_code_lines(payload, 1, lines)
+        urmk_code_show(u"\n".join(lines), u"The check's code")
+
+    def _urmn_action(action, beside, key):
+        kind = action[0]
+        if kind == "variable":
+            return Function(urm_corner_open_value, action[1], beside)
+        if kind == "replay":
+            return Function(_urmn_open_replay, key, action[1])
+        if kind == "inspect":
+            return Function(_urmn_open_arm, key, action[1])
+        if kind == "story":
+            return Function(urm_corner_story)
+        if kind == "mute":
+            return Function(urm_corner_mute_ask, action[1])
+        if kind == "code":
+            return Function(urm_corner_open_code, action[1])
+        if kind == "close":
+            return Function(urm_note_close, action[1])
+        return NullAction()
+
+    def _urmn_open_replay(key, offer):
+        if key and key in (_urmm_note_key("choices"), _urmm_note_key("paths")):
+            _urm_replay_open(offer)
+
+    def _urmn_cancel_take(key, at):
+        if key == _urmm_note_key("paths"):
+            chain = _urm_read_chain(_urm_gate_ahead())
+            if chain is not None and _urmm_taken_step(chain.meta) == at:
+                _urm_take_forget()
+                renpy.restart_interaction()
+
+    _URMN_ORDINALS = (u"First", u"Second", u"Third", u"Fourth")
+
+    def _urmn_predicate(tree, snapshot, lead=u""):
+        words = _urmn_rule(tree, snapshot, lead)
+        if words:
+            return tuple(words), _urmn_test(tree, snapshot), ()
+        result, effects = _urmn_call(tree, snapshot)
+        if type(result) not in _URMN_NUMBERS:
+            return (), None, effects
+        words = python_list([_urmn_token("operator", lead)]) if lead else python_list()
+        words.extend((_urmn_token("rule", tree.func.id + u"()"),
+                      _urmn_token("current", _urmn_value_words(result)),
+                      _urmn_token("rule", u"\u2260 0")))
+        if effects:
+            effects = (("effect", (_urmn_token("note", u"On check"),) + effects[0][1]),) + effects[1:]
+        return tuple(words), bool(result), effects
+
+    def _urmn_check_model(chain):
+        steps, meta, ways = chain.steps, chain.meta, chain.ways
+        evidence = python_dict((cond, _urmn_predicate(_urmp_parse(cond), {}))
+                               for kind, cond, _payload in steps if kind == "gate")
+        safe = lambda condition: evidence[condition][1]
+        predictions = _urmsg_gate_read(steps, safe, ways)
+        queued = _urmm_taken_step(meta)
+        rows = python_list()
+        previous = None
+        possible_counts = python_dict()
+        for at, ((kind, cond, payload), (node, _arm)) in enumerate(zip(steps, meta)):
+            if kind not in ("gate", "else") or node is None:
+                continue
+            if node is not previous:
+                number = 0
+                previous = node
+            title = u"Otherwise"
+            words = python_list()
+            status = None
+            if kind == "gate":
+                title = _URMN_ORDINALS[min(number, len(_URMN_ORDINALS) - 1)]
+                number += 1
+                predicate, known, on_check = evidence[cond]
+                holds = known if predictions[at][2] else None
+                if not predicate:
+                    predicate = (_urmn_token("note", _urmw_corner_fallback(cond, True)),)
+                words.append(("rule", predicate))
+                words.extend(on_check)
+                status = None if holds is None else "met" if holds else "unmet"
+            effects, _known = _urmn_effects(payload, python_dict())
+            words.extend(effects)
+            starts = possible_counts.get(node)
+            if starts is None:
+                starts = tuple(_urmn_count(block[0], node.next) for _cond, block in node.entries if block)
+                if None in starts:
+                    starts = (None,) * len(starts)
+                possible_counts[node] = starts
+            count = starts[_arm] if 0 <= _arm < len(starts) else None
+            rows.append((title, count, status, predictions[at][0] == "runs", tuple(words),
+                         "cancel" if at == queued else predictions[at][0] != "runs", at))
+        return tuple(rows)

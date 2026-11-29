@@ -1,26 +1,32 @@
 screen urmu_settings(width):
     $ state = _urmu_state()
+    $ notes = _URMU_NOTES.get(URMU_VERSION)
+    $ tag = state.release[1] if state.release else (notes[0] if notes else None)
     vbox:
         xsize urmk_px(width)
         spacing urmk_px(16)
         add urmk_word('Updates', style='urmk_m_medium', color=urmk_colour('accent-ink'))
         use urmk_divider(0, 0)
         add urmk_word('Installed  ' + URMU_VERSION, style='urmk_s', color=urmk_colour('ink-muted'))
+        if notes:
+            add urmk_word(notes[1], style='urmk_s', xmaximum=urmk_px(width))
         if state.status == 'checking':
             add urmk_word('Checking for updates…', style='urmk_s', color=urmk_colour('ink-muted'))
         elif state.release:
             add urmk_word('Available  ' + state.release[0], style='urmk_m_medium')
-            use urmk_button('Update MRM', Function(_urmu_review), 'main')
         elif state.status == 'offline':
             add urmk_word('Couldn’t check for updates.', style='urmk_s', color=urmk_tone_ink('warn'))
-            hbox:
-                spacing urmk_px(12)
+        elif state.status == 'checked':
+            use urmk_chip('Up to date', 'gain')
+        hbox:
+            spacing urmk_px(12)
+            if state.release:
+                use urmk_button('Update MRM', Function(_urmu_review), 'main')
+            elif state.status == 'offline':
                 use urmk_button('Retry', Function(_urmu_check), 'main')
-                use urmk_button('Release page', OpenURL(_urmu_page()))
-        else:
-            if state.status == 'checked':
-                use urmk_chip('Up to date', 'gain')
-            use urmk_button('Check for updates', Function(_urmu_check))
+            elif state.status != 'checking':
+                use urmk_button('Check for updates', Function(_urmu_check))
+            use urmk_button('Release page', OpenURL(_urmu_page(tag)))
 
 screen urmu_dialog():
     modal True
@@ -52,13 +58,14 @@ screen urmu_dialog():
                             xalign 1.0
                             spacing urmk_px(12)
                             use urmk_button('Close & install', Function(_urmu_install), 'main')
+                            use urmk_button('Release page', OpenURL(_urmu_page(state.release[1])))
                             use urmk_button('Cancel', close)
                     elif state.dialog == 'manual':
                         add urmk_word('In-game installation is available on Windows.', style='urmk_m', color=urmk_colour('ink-muted'))
                         hbox:
                             xalign 1.0
                             spacing urmk_px(12)
-                            use urmk_button('Release page', OpenURL(_urmu_page()), 'main')
+                            use urmk_button('Release page', OpenURL(_urmu_page(state.release[1])), 'main')
                             use urmk_button('Cancel', close)
                     elif state.dialog == 'failed':
                         add urmk_word('Couldn’t prepare the update.', style='urmk_m', color=urmk_tone_ink('warn'))
@@ -66,7 +73,7 @@ screen urmu_dialog():
                             xalign 1.0
                             spacing urmk_px(12)
                             use urmk_button('Retry', Function(_urmu_install), 'main')
-                            use urmk_button('Release page', OpenURL(_urmu_page()))
+                            use urmk_button('Release page', OpenURL(_urmu_page(state.release[1])))
                             use urmk_button('Cancel', close)
                     else:
                         add urmk_word('Preparing the update…', style='urmk_m', color=urmk_colour('ink-muted'))

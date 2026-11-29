@@ -146,6 +146,21 @@ label mute_probe_choices:
         "Go":
             "Went."
 
+label mute_probe_round4:
+    menu:
+        "Cross the bridge after checking the rail and the walkway":
+            if readability_ready:
+                $ readability_points += 1
+                if readability_extra:
+                    $ readability_points = 10
+            else:
+                $ readability_route = "lake"
+            "The bridge sways."
+        "Wait here":
+            pass
+    "The rain stops."
+    return
+
 label readability_hidden_scene:
     return
 """
@@ -199,147 +214,58 @@ init 1999 python:
             pygame.image.save(surf, picture)
         return words, buttons
 
-    def _mup_chip_readability(check, pic):
-        old_view, old_moved = store.urm_corner_view, _urmm_st.moved
-        old_size = (config.screen_width, config.screen_height)
+
+    def _mup_round4(check, pic):
+        old_here = store._urmsg_here
+        old_pos = _urmm_st.moved
+        old_size = config.screen_width, config.screen_height
         store.readability_points = 2
-        store.readability_ready = True
+        store.readability_ready = False
         store.readability_extra = True
-        store.readability_route = "one and two: {3}"
-        store.readability_deliberately_long_ready_flag_to_wrap = True
-        called = []
-        store.readability_opaque = lambda *args: called.append(args)
+        store.readability_route = None
         try:
             _urmm_st.moved = None
-            urmk_restyle()
-            renpy.style.rebuild()
-            renpy.display.screen.prepare_screens()
-            choices = ((0, "A short choice", "True", ()),
-                       (1, "A longer choice title that wraps across more than one line on the card",
-                        "readability_points >= 3 and readability_deliberately_long_ready_flag_to_wrap", ()))
-            items = tuple(choice[1:] for choice in choices)
-            effects = (((), "readability_points += 2"), ((), "readability_debt -= 1"),
-                       ((), 'readability_route = "one and two: {3}"'), ((), "readability_extra = False"),
-                       ((), "readability_unknown = someone_else"))
-            arms = ((effects, ("meet",)), ((), ("meet",)))
-            cards, footer = _urmm_choice_view(items, arms, (True, False), (), named=True)
-            corner = _urmm_corner_choices(choices, (u"", cards, footer, []))
-            store.urm_corner_view = lambda: (corner,)
-            words, buttons = _mup_draw("urm_corner", pic("chip_choices"))
-
-            def word_with(part):
-                return next((row for row in words if part in row[0].replace(u"\n", "")), None)
-
-            title, delta = word_with("A short choice"), word_with("+2")
-            check("1080p keeps a 16 px chip font and 32 px short pill",
-                  style.urmk_s_medium.size == 16 and any(h == 32 and getattr(button.action, "callable", None)
-                  is urm_corner_open_value for button, _x, _y, _w, h in buttons))
-            check("Choices draws its variable effects below the choice heading",
-                  title is not None and delta is not None and word_with("readability_debt") is not None
-                  and min(delta[2], word_with("readability_debt")[2]) >= title[2] + title[4])
-            check("Choices emphasizes only the signed value in its effect chip",
-                  delta is not None and "readability_points {font=" in delta[0] and "+2{/font}" in delta[0])
-            ratio = word_with("2/3")
-            and_word = next((row for row in words if row[0] == "and"), None)
-            right_condition = word_with("readability_deliberately_long_ready_flag_to_wrap")
-            check("Choices wraps the conjunction with its following condition",
-                  and_word is not None and right_condition is not None
-                  and and_word[1] < right_condition[1] and abs(and_word[2] - right_condition[2]) < 8
-                  and ratio is not None and ratio[2] < right_condition[2]
-                  and right_condition[1] + right_condition[3] <= config.screen_width - urmk_px(16 + 12),
-                  repr((and_word, right_condition, ratio)))
-            check("a wrapped variable name keeps the full search key",
-                  any(getattr(button.action, "callable", None) is urm_corner_open_value
-                      and button.action.args[0] == "readability_deliberately_long_ready_flag_to_wrap"
+            menu = renpy.game.script.lookup("mute_probe_round4").block[0]
+            store._urmsg_here = lambda: menu
+            cards = urm_corner_view()
+            check("real source arms contain one count and the nested effects",
+                  len(cards) == 1 and cards[0][0] == "choices")
+            if not cards:
+                return
+            controls = [cmd for cmd in cards[0][8] if cmd[0] == "word"]
+            check("an inactive ancestor dims nested names and keeps their actions",
+                  any(cmd[-1] == "readability_extra" and cmd[6] and cmd[8] ==
+                      ("variable", "readability_extra") for cmd in controls))
+            check("ELSE stays separate, null stays distinct, and no dialogue is quoted",
+                  "ELSE" in [cmd[-1] for cmd in controls] and "null" in [cmd[-1] for cmd in controls]
+                  and not any("The bridge sways." in cmd[-1] for cmd in controls))
+            words, buttons = _mup_draw("urm_corner", pic("round4_nested"))
+            check("the dim variable renders with its own variable window action",
+                  any(getattr(button.action, "callable", None) is urm_corner_open_value and
+                      button.action.args[0] == "readability_extra"
                       for button, _x, _y, _w, _h in buttons))
-            check("only genuine values are emphasized, with signs, colons and escaped braces preserved",
-                  "-1{/font}" in word_with("readability_debt")[0]
-                  and "false{/font}" in word_with("readability_extra")[0]
-                  and "one and two: {{3}{/font}" in word_with("readability_route")[0]
-                  and "{font=" not in word_with("readability_unknown")[0])
-            press = next((button.action for button, _x, _y, _w, _h in buttons
-                          if getattr(button.action, "callable", None) is urm_corner_open_value
-                          and button.action.args[0] == "readability_points"), None)
-            old_value_view, opened = store._urm_value_view, []
-            store._urm_value_view = lambda name, beside: opened.append((name, beside)) or True
-            try:
-                check("the emphasized effect opens the named variable beside the card without ending the interaction",
-                      press is not None and press() is None and opened == [("readability_points", urm_corner_beside(("choices",)))])
-            finally:
-                store._urm_value_view = old_value_view
-
-            corner[3][0][5].append((0, u"\u203a Only if", urm_need_chips("readability_ready", True), None))
-            folded = (urm_corner_key(("choices",)), "choices", 0)
-            words, buttons = _mup_draw("urm_corner", pic("chip_choices_hover"),
-                                       state={"_urmcAt": ("choices", 0), "_urmcOpen": folded})
-            prefix, nested = word_with(u"\u203a Only if"), word_with("readability_ready:")
-            check("the hovered choice keeps Take and its unfolded variables start below the way heading",
-                  word_with("Take") is not None and prefix is not None and nested is not None
-                  and nested[2] >= prefix[2] + prefix[4])
-
-            both = 'readability_route == "one and two: {3}" or readability_deliberately_long_ready_flag_to_wrap'
-            steps = (("gate", both, None), ("else", None, None))
-            route_effect = (u"readability_debt -1", "loss", "readability_debt", (17, 19))
-            path_cards = ((u"", "gain", u"1", None, False, "Runs now", ()),
-                          (u"", "muted", u"", None, True, "Skipped", ((0, None, (route_effect,), None),)))
-            path = _urmm_corner_ways(steps, path_cards, None)
-            store.urm_corner_view = lambda: (path,)
-            words, _buttons = _mup_draw("urm_corner", pic("chip_paths"))
-            title, route = word_with("Active Path"), word_with("one and two:")
-            other, effect = word_with("Otherwise"), word_with("readability_debt")
-            or_word = next((row for row in words if row[0] == "or"), None)
-            alternative = word_with("readability_deliberately_long_ready_flag_to_wrap")
-            check("Active Path keeps a quoted conjunction intact and puts variables below a real heading",
-                  route is not None and "one and two: {{3}{/font}" in route[0]
-                  and or_word is not None and not any(w[0] == "and" for w in words)
-                  and route[2] <= title[2] + title[4] + urmk_px(40)
-                  and effect[2] >= other[2] + other[4], repr((route, title, effect, other)))
-            check("Active Path wraps the disjunction with its full condition inside the edge",
-                  alternative is not None and or_word is not None and route is not None
-                  and or_word[1] < alternative[1] and abs(or_word[2] - alternative[2]) < 8
-                  and route[2] < alternative[2]
-                  and alternative[1] + alternative[3] <= config.screen_width - urmk_px(16 + 12),
-                  repr((or_word, alternative, route)))
-
-            condition = "readability_ready and (readability_points >= 3 or readability_extra)"
-            mixed = _urmm_corner_choices(((0, "Grouped choice", condition, ()),), (u"", [], [], []))
-            chips = mixed[3][0][5][0][2]
-            summary = chips[0][0].replace(u"\u00a0", " ") if len(chips) == 1 else ""
-            check("a mixed condition keeps its full grouping in one fallback",
-                  "and (" in summary and " or " in summary
-                  and summary.endswith("readability_extra is true)"), repr(chips))
-            opaque = 'readability_ready and (readability_opaque("private-probe.rpy") or readability_extra)'
-            unknown_cards = ((u"", "muted", u"1", None, False, "Can't tell yet", ()),)
-            opaque_path = _urmm_corner_ways((("gate", opaque, None),), unknown_cards, None)
-            fallback = opaque_path[3][0][2]
-            check("opaque checks remain grouped and neutral without calling or showing the game hook",
-                  opaque_path[3][0][4] == (_URMM_UNSURE, "ink-muted")
-                  and not opaque_path[3][0][5] and "a game check or" in fallback
-                  and "private-probe" not in fallback and not called, repr(fallback))
-            long = 'readability_ready and (readability_route == "%s" or readability_extra)' % ("long word " * 24)
-            long_path = _urmm_corner_ways((("gate", long, None),), path_cards[:1], None)
-            store.urm_corner_view = lambda: (path, mixed, opaque_path, long_path)
-            config.screen_width, config.screen_height = 1024, 576
+            check("the conditional block has just one line count per menu arm",
+                  [part for part, _x, _y, _w, _h in words].count("1 line") == 1 and
+                  [part for part, _x, _y, _w, _h in words].count("No lines") == 1)
+            config.screen_width, config.screen_height = 800, 600
             urmk_restyle()
             renpy.style.rebuild()
             renpy.display.screen.prepare_screens()
-            words, _buttons = _mup_draw("urm_corner", pic("chip_narrow"))
-            check("the narrow render bounds long mixed and opaque checks without losing the ordinary chips",
-                  word_with("Depends on a game check") is not None and word_with("one and two:") is not None
-                  and all(0 <= x <= 1024 - w and 0 <= y <= 576 - h for _said, x, y, w, h in words))
+            words, _buttons = _mup_draw("urm_corner", pic("round4_narrow"))
+            check("narrow corner keeps its visible words and the footer in view",
+                  any(part == "Inactive" for part, _x, _y, _w, _h in words) and
+                  all(0 <= x <= 800 - w and 0 <= y <= 600 - h for _part, x, y, w, h in words))
         finally:
-            store.urm_corner_view, _urmm_st.moved = old_view, old_moved
+            store._urmsg_here, _urmm_st.moved = old_here, old_pos
             config.screen_width, config.screen_height = old_size
             urmk_restyle()
             renpy.style.rebuild()
             renpy.display.screen.prepare_screens()
-            del store.readability_points, store.readability_ready, store.readability_extra
-            del store.readability_route, store.readability_deliberately_long_ready_flag_to_wrap, store.readability_opaque
+            del store.readability_points, store.readability_ready, store.readability_extra, store.readability_route
 
     def _mup_condition_meaning(check, pic):
         saved_random = getattr(store, "random", None)
         had_random = hasattr(store, "random")
-        old_view = store.urm_corner_view
         used_random = []
         class ProbeRandom(object):
             def randint(self, *args):
@@ -362,6 +288,43 @@ init 1999 python:
 
             def choices_test(cond):
                 return _urmm_corner_conditions(cond, _urm_truth(cond))
+
+            device = '(renpy.variant("touch") or renpy.variant("mobile")) == False'
+            expected = "Not on a touch screen and not on a phone or tablet"
+            observed = path_test(device).replace(u"\u00a0", " ")
+            check("Active Path names both excluded platform variants",
+                  observed == expected, repr(observed))
+            engine_variant = renpy.variant
+            variant_calls = []
+            renpy.variant = lambda *args, **kwargs: variant_calls.append(args)
+            try:
+                cases = (
+                    ('renpy.variant("pc")', "On a PC"),
+                    ('not renpy.variant("pc")', "Not on a PC"),
+                    ('False == (renpy.variant("touch") or renpy.variant("mobile"))', expected),
+                    ('(renpy.variant("touch") or renpy.variant("mobile")) != True', expected),
+                    ('(renpy.variant("touch") or renpy.variant("mobile")) == True',
+                     "On a touch screen or on a phone or tablet"),
+                    ('not (renpy.variant("touch") and (renpy.variant("mobile") or renpy.variant("web")))',
+                     "Not on a touch screen or (not on a phone or tablet and not on the web)"),
+                    ('chapter_ready and (renpy.variant("mobile") or renpy.variant("web"))',
+                     "chapter_ready is true and (on a phone or tablet or on the web)"),
+                    ('chapter_ready and ((renpy.variant("mobile") or renpy.variant("web")) == True)',
+                     "chapter_ready is true and (on a phone or tablet or on the web)"),
+                    ('chapter_ready and not (renpy.variant("mobile") and renpy.variant("web"))',
+                     "chapter_ready is true and (not on a phone or tablet or not on the web)"),
+                    ('(renpy.variant("touch") or unsafe_probe()) == False', "A game check"),
+                    ('renpy.variant("private-probe") == True', "A game check"),
+                    ('renpy.variant("pc", *unsafe_probe()) == True', "A game check"),
+                    ('renpy.variant("pc", **unsafe_probe()) == True', "A game check"),
+                    ('renpy.variant("pc") == 0', "A game check"),
+                )
+                for text, wanted in cases:
+                    got = _urmw_corner_fallback(text).replace(u"\u00a0", " ")
+                    check("platform wording for " + text, got == wanted, repr(got))
+                check("platform wording calls no variant hook", not variant_calls, repr(variant_calls))
+            finally:
+                renpy.variant = engine_variant
 
             cond = 'readability_route == "alpha or beta" or readability_ready'
             scene = choices_test(cond)
@@ -427,29 +390,7 @@ init 1999 python:
                 check("native precedence and compact tone for " + cond,
                       _urm_truth(cond) is holds and chips[0][1] == tone, repr(chips))
 
-            rows = ((("num", u"1"), False, "Choice with a script value", False, None,
-                     ((0, None, scene, None),), False, True),
-                    (("num", u"2"), False, "Choice that clears a value", False, None,
-                     ((0, None, (cleared,), None),), False, True),
-                    (("num", u"3"), False, "Choice with an opaque check", False, None,
-                     ((0, u"Only if", choices_test(guarded), None), (0, None, (signed,), None)), False, True))
-            result = ("choices", "Choices", False, rows, ())
-            store.urm_corner_view = lambda: (result, path_card("random.randint(1, 3) == 1"),
-                path_card("readability_ready and (random.randint(1, 3) == 1 or readability_extra)"))
-            words, _buttons = _mup_draw("urm_corner", pic("chip_meaning"))
-            captions = tuple(text for text, _x, _y, _w, _h in words)
-            check("the rendered notifications keep safe values and chance without exposing IDs",
-                  any("cleared{/font}" in text for text in captions) and "By chance" in captions
-                  and any("+3{/font}" in text for text in captions)
-                  and not any("readability_hidden_scene" in text or "intro_readability" in text for text in captions),
-                  repr(captions))
-            store.urm_corner_view = lambda: (path_card(guarded),)
-            words, _buttons = _mup_draw("urm_corner", pic("chip_conditional"))
-            captions = tuple(text for text, _x, _y, _w, _h in words)
-            check("Active Path renders no misleading branch from an opaque conditional",
-                  "A game check" in captions and not any("readability_" in text for text in captions), repr(captions))
         finally:
-            store.urm_corner_view = old_view
             if had_random:
                 store.random = saved_random
             else:
@@ -503,7 +444,9 @@ init 1999 python:
                 return node
 
             def path_rows():
-                return [card[3] for card in urm_corner_view() if card[0] == "paths"]
+                if not any(card[0] == "paths" for card in urm_corner_view()):
+                    return []
+                return [_urmn_check_model(_urm_read_chain(_urm_gate_ahead()))]
 
             def stop():
                 config.skipping = "fast"
@@ -700,7 +643,7 @@ init 1999 python:
             at("choices")
             _words, buttons = _mup_draw("urm_corner")
             check("Choices has no mute action", action(buttons, urm_corner_mute_ask)[0] is None)
-            _mup_chip_readability(check, pic)
+            _mup_round4(check, pic)
             _mup_condition_meaning(check, pic)
             config.skipping = None
 

@@ -60,19 +60,21 @@ init 999 python:
         the name said plainly; op "+", "-", "=" or None (written some other
         way); amount: the literal written, or None. tone: "gain", "loss",
         "set" or "other". read: True when a test of the story reads it,
-        None when that cannot be told (never False: those are left out).
-        sometimes: it happens only under a check inside the way.
+        None when that cannot be told, False when it is a quiet change.
+        sometimes: it happens only under a check inside the way. order is
+        the position before the tracked and quiet changes are separated.
         """
 
-        __slots__ = ("name", "words", "op", "amount", "tone", "read", "sometimes")
+        __slots__ = ("name", "words", "op", "amount", "tone", "read", "sometimes", "order")
 
-        def __init__(self, name, op, amount, read, sometimes):
+        def __init__(self, name, op, amount, read, sometimes, order=0):
             self.name = name
             self.words = _urmm_pretty(name) if name else None
             self.op = op
             self.amount = amount
             self.read = read
             self.sometimes = sometimes
+            self.order = order
             neg = isinstance(amount, (int, float)) and not isinstance(amount, bool) and amount < 0
             if op == "+":
                 self.tone = "loss" if neg else "gain"
@@ -600,7 +602,7 @@ init 999 python:
         records, end, _at = _urmsg_run(w, way.start, python_list(), python_set())
         out = python_list()
         quiet = python_list()
-        for guards, text in records:
+        for order, (guards, text) in enumerate(records):
             keys = None
             paths = _urmsg_line_effects(text)
             if paths is None:
@@ -617,14 +619,14 @@ init 999 python:
                 if m is not None:
                     op = {"+=": "+", "-=": "-", "=": "="}[m.group(2)]
                     quiet.append(_URMNMChange(m.group(1), op, _urmnm_amount(m.group(3)), False,
-                                              bool(guards)))
+                                              bool(guards), order))
                 continue
             if m is not None:
                 op = {"+=": "+", "-=": "-", "=": "="}[m.group(2)]
                 out.append(_URMNMChange(m.group(1), op, _urmnm_amount(m.group(3)), read,
-                                        bool(guards)))
+                                        bool(guards), order))
             else:
-                out.append(_URMNMChange(None, None, None, read, bool(guards)))
+                out.append(_URMNMChange(None, None, None, read, bool(guards), order))
         return out, tuple(quiet), end[0] in ("meet", "return")
 
     def _urmnm_read(keys, checked):

@@ -338,21 +338,11 @@
         return out
 
     def urm_maze_for(choices, menu=None):
-        """The walked arms for the menu on screen, cached by menu. menu: a
-        Menu statement a few lines ahead instead (_urmm_ahead), reached
-        through the calls the game is inside now."""
-
-        # The choice the worker is walking ahead came before its walk ended
-        # (the player clicked on fast): that walk is finished now, from where
-        # it is, and its answer is taken from the memory below.
-        if (menu is None and _urm_menu_here() is getattr(_urmm_st, "ahead", None)
-                and _urm_work_state("corner card ahead") in ("waiting", "running")):
-            _urm_work_finish("corner card ahead")
+        """The walked arms for a menu in the current call stack, cached by menu."""
         return _urmsg_drain(_urmm_maze_steps(choices, menu))
 
     def _urmm_maze_steps(choices, menu=None):
-        """urm_maze_for in steps: the worker walks the choice ahead with it
-        (_urmm_ahead_steps), no step long on a frame."""
+        """Walk the menu's effects a step at a time."""
 
         blocks = [_urm_choice_nodes(c) for c in choices]
         if not blocks or any(b is None for b in blocks):
@@ -443,10 +433,8 @@
 
         yield _URMSGDone(hit)
 
-    # ---- ahead of the player (the speed plan, step 6): the menu a few lines
-    # on is walked while its lines are read, so the corner card finds it
-    # ready when the menu comes (it was walked when the menu came: up to
-    # 1.3 s on Being a DIK, FINDINGS "Where URM+ freezes").
+    # ---- ahead of the player: count the coming menu's routes while its
+    # lines are read. Live mutations and presentation are read at the menu.
 
     _URMM_AHEAD = 40         # statements looked through for the next menu
 
@@ -468,12 +456,11 @@
         return None
 
     def _urmm_ahead_steps(menu):
-        """The worker's walk of the choice ahead: urm_maze_for in steps."""
-
-        for said in _urmm_maze_steps(_urm_choices_of(menu), menu):
-            if isinstance(said, _URMSGDone):
+        """Warm the counts the corner actually uses, one arm per step."""
+        for counted in _urmn_choice_counts_steps(menu):
+            if isinstance(counted, _URMSGDone):
                 break
-            yield said
+            yield counted
         yield _URMWorkDone()
 
     def _urmm_ahead_interact():

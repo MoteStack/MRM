@@ -51,6 +51,12 @@ init 998 python:
         return (renpy.display.layout.Null, ())
 
     _urm_own_layer = "urmplus"
+    # Owned overlay callbacks and underlays that cannot present a game choice.
+    _urm_nonchoice_surfaces = python_list()
+
+    def _urm_is_nonchoice_surface(candidate):
+        return any(owned is candidate for owned in _urm_nonchoice_surfaces)
+
     if _urm_own_layer not in renpy.config.layers:
         renpy.config.layers.append(_urm_own_layer)
     _urm_save_names()

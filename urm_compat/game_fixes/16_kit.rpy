@@ -127,6 +127,10 @@ init 999 python:
     URMK_GAPS = (8, 16, 24, 32, 48, 64)
     URMK_RADIUS = 14
     URMK_CHIP = (32, 16)                # height, words' padding at each side
+    def urmk_tip_words(words):
+        """A tooltip is text or absent, so any screen can display it safely."""
+        return words if isinstance(words, (type(""), type(u""))) else None
+
     URMK_SCROLL_KEYS = tuple(k for k in ("rollback", "rollforward")
                              if k in (getattr(config, "keymap", None) or ()))
 
@@ -652,15 +656,16 @@ init 999 python:
     def urmk_word(words, style="urmk_m", **kwargs):
         return _URMKWord(words, style=style, **kwargs)
 
-    def urmk_text_width(words, style_name="urmk_s_medium"):
+    def urmk_text_width(words, style_name="urmk_s_medium", size=None):
         """Cached pixel width of `words` in `style_name`."""
         cache = _urmk_word_cache()
         widths = cache["widths"]
         text_str = u"%s" % (words,)
-        key = (text_str, style_name)
+        key = (text_str, style_name, size)
         found = widths.get(key)
         if found is None:
-            found = renpy.text.text.Text(text_str, style=style_name, substitute=False).size()[0]
+            options = {"size": size} if size is not None else {}
+            found = renpy.text.text.Text(text_str, style=style_name, substitute=False, **options).size()[0]
             if len(widths) >= 4000:
                 widths.clear()
             widths[key] = found

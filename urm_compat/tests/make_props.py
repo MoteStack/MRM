@@ -4,7 +4,7 @@ Builds "prop" games: a real engine with a tiny game of our own in it.
     python make_props.py <props folder> <game folder> [<game folder> ...]
     python make_props.py --refresh <prop folder> [<prop folder> ...]
 
-(needs dist/URM_fix.bat: the script is compiled with the installer's own
+(needs dist/MRM_Install.bat: the script is compiled with the installer's own
 compiler, by each game's own Python). --refresh rebuilds a prop from the
 engine it already holds: no real game is needed. The gate fails a prop
 whose prop_stamp.txt is not today's stamp().
@@ -59,7 +59,7 @@ sys.path.insert(0, HERE)
 import graph_corpus  # noqa
 import check_installer as gate  # noqa  (interpreter, environment: the .bat's own choices)
 
-BAT = os.path.join(os.path.dirname(os.path.dirname(HERE)), "dist", "URM_fix.bat")
+BAT = os.path.join(os.path.dirname(os.path.dirname(HERE)), "dist", "MRM_Install.bat")
 
 # One script per process: the installer's compiler starts the engine, and an
 # engine cannot be started twice in one process. Mode "one" compiles a script

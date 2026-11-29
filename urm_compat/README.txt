@@ -2,7 +2,7 @@ Multiversal Ren'Py Mod (MRM) for Ren'Py 7.3.5 through 8.5.0
 
 MRM is an independent mod inspired by 0x52's Universal Ren'Py Mod (URM).
 
-Close the game, put URM_fix.bat next to its executable, and choose Install
+Close the game, put MRM_Install.bat next to its executable, and choose Install
 MRM. You can also drag the game folder onto the BAT. Run the same step to
 update. The installer compiles for the game's own engine and writes one
 file, game/urmplus.rpa. Start the game and press Alt+U for the MRM menu.

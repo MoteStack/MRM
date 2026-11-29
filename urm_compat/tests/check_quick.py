@@ -126,13 +126,15 @@ init 1999 python:
             sec = [s.words for s in _urm_sections()]
             rows = [(r.words, _urm_row_view(r.name).game_only) for r in _urm_rows("quick")]
             check("a settings tab Quick access, its rows with This game and All games",
-                  "Quick access" in sec and rows == [("Quick access buttons", False), ("Auto", False),
+                  "Quick access" in sec and rows == [("Quick access buttons", False), ("Dialogue coverage", False),
+                                                    ("Show session count", False), ("Auto", False),
                                                     ("Skip", False), ("Skip unseen text", False),
                                                     ("Menu", False), ("Story line", False),
                                                     ("Settings", False)], repr((sec, rows)))
+            shared = _urm_setting_at("urmcQuick", True)
             _urm_open("quick")
-            check("the switch turns it on for all games", _urm_setting_at("urmcQuick", True) is True
-                  and _urm_setting_at("urmcQuick", False) is None, "")
+            check("the switch turns it on for this game and keeps the shared value",
+                  _urm_setting_at("urmcQuick", False) is True and _urm_setting_at("urmcQuick", True) == shared)
 
             # ---- under the button in each of its states
             room = urmk_room(urmh_room())
@@ -173,16 +175,16 @@ init 1999 python:
             # the tray, never over it
             tray_bottom = spans(tray)[3] + pad
             view = store.urm_corner_view
-            store.urm_corner_view = lambda: [("choices", u"Probe card", False,
-                                               [(("num", u"1"), False, u"Go left", False, None, [], False, False)],
-                                               [])]
+            store.urm_corner_view = lambda: [_URMNLayout("choices", (
+                (u"Go left", (0, 0), None, False, (), None, 0),), None).pack()]
             try:
                 card = _qa_screen("urm_corner")
             finally:
                 store.urm_corner_view = view
-            title = [t for t in card if t[0] == u"Probe card"]
+            title = [t for t in card if t[0] == u"Choices"]
+            header_offset = _urmn_px(23) - _urmn_text(u"Choices", "header")[2] - _urmn_px(2)
             check("the choices card at its usual spot starts below the tray, never under it",
-                  title and title[0][2] - urmk_px(16 + 12) >= tray_bottom,
+                  title and title[0][2] - header_offset >= tray_bottom,
                   repr((title and title[0][2], tray_bottom)))
 
             _urm_setting_set("urmcHubPos", (0.02, 0.9), True)
@@ -204,10 +206,10 @@ init 1999 python:
             found, icons, label, tray, main = drawn()
             check("a button hidden on the settings tab is left out", [t[0] for t in icons] == list(ICONS[1:]), "")
             _urm_setting_set("urmcQuickAuto", None, True)
-            _urm_setting_set("urmcQuick", False, True)
+            _urm_open("quick")
             found, icons, label, tray, main = drawn()
             check("Quick access switched off: the tray is gone at once", not tray and not icons, "")
-            _urm_setting_set("urmcQuick", True, True)
+            _urm_open("quick")
 
             # ---- the buttons, as clicked
             found, icons, label, tray, main = drawn()
@@ -344,6 +346,34 @@ init 1999 python:
                   [row[0] for row in buttons] == before + ["story_line", "settings"]
                   and len(expanded) == 5 and 0 <= spans(expanded)[0] and spans(expanded)[2] <= W,
                   repr(spans(expanded)))
+            old_text = _urm_setting_at("urmcTextSize", False)
+            old_styles = renpy.style.backup()
+            try:
+                config.screen_width, config.screen_height = 1192, 887
+                _urmh_state().size = None
+                _urm_setting_set("urmcTextSize", 1.25, False)
+                _urm_setting_set("urmcQuickMenu", True, False)
+                _urm_setting_set("urmcQuickCoverage", True, False)
+                _urm_setting_set("urmcQuickCoverageSession", True, False)
+                for x in (0.45, 0.55):
+                    _urm_setting_set("urmcHubPos", (x, 0.0), True)
+                    for name in ("auto", "skip"):
+                        point(name)
+                        words = urmq_tip()
+                        shown = [r for r in drawn(pic("tray_tip_%s_%s" % (name, x)))[0] if r[0] == words]
+                        check("wide tray hints fit at either near-center drag position",
+                              shown and all(0 <= col <= 1192 - width and 0 <= row <= 887 - height
+                                            for _w, col, row, width, height, _ink, _size in shown), repr(shown))
+            finally:
+                focus.get_focused = was
+                config.screen_width, config.screen_height = W, H
+                _urmh_state().size = None
+                _urm_setting_set("urmcTextSize", old_text, False)
+                _urm_setting_set("urmcQuickMenu", None, False)
+                _urm_setting_set("urmcQuickCoverage", None, False)
+                _urm_setting_set("urmcQuickCoverageSession", None, False)
+                renpy.style.restore(old_styles)
+                renpy.style.rebuild()
             _urm_setting_set("urmcQuickSkip", False)
             _urm_setting_set("urmcQuickUnseen", False)
             for edge in (0.0, 1.0, 0.5):
@@ -370,7 +400,7 @@ init 1999 python:
             _urm_setting_set("urmcQuickSkip", None)
             _urm_setting_set("urmcQuickUnseen", None)
             says["now"] = None
-            _urm_setting_set("urmcQuick", None, True)
+            _urm_setting_set("urmcQuick", None, False)
             _urm_setting_set("urmcHubPos", None, True)
 '''
 

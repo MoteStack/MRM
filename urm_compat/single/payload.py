@@ -1,5 +1,5 @@
 """
-MRM installer - the tool half of URM_fix.bat.
+MRM installer - the tool half of MRM_Install.bat.
 
 Run by the .bat with the game folder as its only argument, using the game's
 own bundled interpreter. Everything is driven from the menu in main().
@@ -746,7 +746,7 @@ def main(argv):
     global BASE
 
     if len(argv) < 2:
-        print("Run this through URM_fix.bat.")
+        print("Run this through MRM_Install.bat.")
         return 2
 
     BASE = os.path.abspath(argv[1])
@@ -754,7 +754,7 @@ def main(argv):
     if not os.path.isdir(os.path.join(BASE, "game")):
         print()
         print("  %s has no game\\ folder in it, so it is not a Ren'Py game." % BASE)
-        print("  Put URM_fix.bat next to the game's .exe and run it there.")
+        print("  Put MRM_Install.bat next to the game's .exe and run it there.")
         return 1
 
     # "install" as a third argument installs without the menu - how a batch

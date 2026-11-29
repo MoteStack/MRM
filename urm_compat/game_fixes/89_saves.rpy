@@ -1133,7 +1133,9 @@ init 999 python:
         def render(self, width, height, st, at):
             return renpy.Render(0, 0)
 
-    config.underlay.append(_URMSVKeys())
+    _urmsv_keys = _URMSVKeys()
+    config.underlay.append(_urmsv_keys)
+    _urm_nonchoice_surfaces.append(_urmsv_keys)
 
     # ---- the URM+ menu: Save and Load (shown once the menu's button lands)
 

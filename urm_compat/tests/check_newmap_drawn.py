@@ -189,6 +189,8 @@ PROBE_CODE = u'''
 init 1999 python:
     _nmd_last = []
     _nmd_at = []     # (words, x, y) of every text drawn, where it sits on screen
+    _nmd_bounds = []
+    _nmd_cues = []
 
     def _nmd_words(opened, picture=None):
         """The screen laid out and rendered by the engine: the words drawn;
@@ -204,13 +206,19 @@ init 1999 python:
         rv = renpy.display.render.render_screen(root, config.screen_width, config.screen_height)
         out = []
         _nmd_at[:] = []
+        _nmd_bounds[:] = []
+        _nmd_cues[:] = []
 
         def walk(r, x, y):
             for d in getattr(r, "render_of", ()) or ():
                 if isinstance(d, renpy.text.text.Text):
                     said = u"".join(t for t in d.text if isinstance(t, (type(u""), type(""))))
                     out.append(said)
+                    if said.startswith(u"Near "):
+                        _nmd_cues.append(u"".join(word for kind, word in d.tokenize(d.text)
+                                                  if kind == renpy.text.text.TEXT))
                     _nmd_at.append((said, x, y))
+                    _nmd_bounds.append((said, x, y, r.width, r.height))
             for c in r.children:
                 if isinstance(c[0], renpy.display.render.Render):
                     walk(c[0], x + c[1], y + c[2])
@@ -361,8 +369,8 @@ init 1999 python:
             cards = _nmd_cards("nmd_back", 2)
             words = _nmd_words((), pic("6_game_check_ends"))
             check("a game check whose way ends the game fans out to the right in neutral words, never game over",
-                  cards and [l.cap for l in cards[0].lanes] == ["end", "end"] and u"carol_trust is over 5 \u00b7 the game ends" in words
-                  and u"Otherwise \u00b7 the game ends" in words
+                  cards and [l.cap for l in cards[0].lanes] == ["end", "end"]
+                  and "carol_trust is over 5" in words and "Otherwise" in words and words.count("the game ends") == 2
                   and not [w for w in words if "game over" in w], repr(words))
             import pickle
             scope = dict((k, w) for k, w in _nmd_last[0].scope.items() if k.startswith("_urmnm"))
@@ -385,17 +393,147 @@ init 1999 python:
             check("a last card whose lane ends renders its staying row and end dot cleanly",
                   dot_cards and [l.cap for l in dot_cards[0].lanes] == ["end"]
                   and bool(urmnm_staying_rows(dot_cards[0])) and "Otherwise" in dot_words
-                  and u"carol_trust is over 5 \u00b7 the game ends" in dot_words,
+                  and "carol_trust is over 5" in dot_words and "the game ends" in dot_words,
                   repr(([(l.words, l.cap) for l in dot_cards[0].lanes] if dot_cards else [], dot_words)))
+            store.entry_points_being_used = False
+            store.thought_bubble_active = False
+            ending_cards = _nmd_cards("nmd_long_ending_check", 1)
+            ending_words = _nmd_words((), pic("story_check_long_ending"))
+            condition = "entry_points_being_used is true"
+            check("the ending lane renders the full condition, its separate current value and the ending",
+                  ending_cards and ending_words.count(condition) == 2 and "the game ends" in ending_words
+                  and ending_words.count("you: false") == 2,
+                  repr([w for w in ending_words if "entry_points" in w or "ends" in w or "you:" in w]))
+            checked = store._urmsg_checked
+            try:
+                store._urmsg_checked = lambda: {("g", "entry_points_being_used"), ("g", "thought_bubble_active")}
+                crowded = _nmd_cards("nmd_crowded_check", 1)
+            finally:
+                store._urmsg_checked = checked
+            words = _nmd_words((), pic("story_check_crowded"))
+            check("the ending lane stays in view next to a crowded check",
+                  words.count(condition) == 2 and "the game ends" in words and words.count("you: false") == 2,
+                  repr([w for w in words if "entry_points" in w or "ends" in w or "you:" in w]))
+            writes = [(s, x, y) for s, x, y in _nmd_at if s.startswith("thought_bubble_active: ")]
+            check("an Otherwise card keeps repeated changes in bounded vertical rows",
+                  len(writes) > 1 and len(set(y for _s, _x, y in writes)) > 1
+                  and all(0 <= x < config.screen_width for _s, x, _y in writes),
+                  repr((config.screen_width, len(writes), writes[:3], writes[-3:])))
+            expected = [("thought_bubble_active: %s" % ("false" if i % 2 else "true"), False)
+                        for i in range(34)]
+            expected.insert(2, ("nmd_quiet_change: 2", True))
+            expected.append(("nmd_quiet_change: 3", True))
+            actual = [(chip[0], quiet) for chip, quiet in crowded[0].rows[1].effects]
+            first_words = [word for word in words if word.startswith(("thought_bubble_active: ", "nmd_quiet_change: "))]
+            check("rows keep the exact source order of repeated tracked and quiet writes",
+                  actual == expected and first_words == [item[0] for item in expected[:len(first_words)]],
+                  repr((len(actual), actual[:4], actual[-3:])))
+            sd = _nmd_last[0]
+            viewports = []
+            sd.visit_all(lambda d: viewports.append(d) if isinstance(d, renpy.display.viewport.Viewport) else None)
+            inner = next((d for d in viewports if d.yadjustment.range > 0 and d.mousewheel is True), None)
+            outer = next((d for d in viewports if d.mousewheel == "horizontal"), None)
+            if inner is None or outer is None:
+                check("scrolling the changes reaches the tail without moving the story", False, repr(viewports))
+            else:
+                import pygame_sdl2 as pygame
+                outer_x = outer.xadjustment.value
+                context_now = renpy.game.context().current
+                restarts = []
+                restart = renpy.restart_interaction
+                try:
+                    renpy.restart_interaction = lambda: restarts.append(inner.yadjustment.value)
+                    ev = pygame.event.Event(pygame.MOUSEBUTTONDOWN, {"button": 5, "pos": (4, 4), "mod": 0})
+                    for _i in range(80):
+                        try:
+                            inner.event(ev, 4, 4, 0)
+                        except renpy.IgnoreEvent:
+                            pass
+                        if inner.yadjustment.value == inner.yadjustment.range:
+                            break
+                    tail = _nmd_words((), pic("story_check_scrolled"))
+                finally:
+                    renpy.restart_interaction = restart
+                check("scrolling the changes reaches the tail without moving the story",
+                      inner.yadjustment.range > 0 and inner.yadjustment.value == inner.yadjustment.range
+                      and outer.xadjustment.value == outer_x and bool(restarts) and "nmd_quiet_change: 3" in tail
+                      and renpy.game.context().current == context_now and not store.thought_bubble_active,
+                      repr((inner.yadjustment.value, inner.yadjustment.range, outer.xadjustment.value, len(restarts),
+                            [w for w in tail if "nmd_quiet_change" in w])))
+            viewport_size = (config.screen_width, config.screen_height)
+            try:
+                config.screen_width, config.screen_height = 800, 600
+                crowded[0].rows[1].effect_adjustment.value = 0
+                renpy.style.rebuild()
+                renpy.display.screen.prepare_screens()
+                narrow_words = _nmd_words((), pic("story_check_narrow"))
+                narrow_writes = [(x, y) for s, x, y in _nmd_at if s.startswith("thought_bubble_active: ")]
+                check("the narrow map shows the check, wrapped writes and readable ending",
+                      narrow_words.count(condition) == 2 and "the game ends" in narrow_words
+                      and len(set(y for x, y in narrow_writes)) > 1
+                      and all(0 <= x < 800 and 0 <= y < 600 for x, y in narrow_writes),
+                      repr(([w for w in narrow_words if "entry_points" in w or "ends" in w or "you:" in w],
+                            narrow_writes[:4])))
+                store.previous_story_chapter_finished = False
+                store.next_story_chapter_unlocked = False
+                _nmd_cards("nmd_compound_ending", 1)
+                _nmd_words((), pic("story_compound_narrow"))
+                full = "previous_story_chapter_finished is true and next_story_chapter_unlocked is true"
+                expected_caption = (full, "previous_story_chapter_finished: false",
+                                    "next_story_chapter_unlocked: false", "the game ends")
+                caption = [(s, x, y, w, h) for s, x, y, w, h in _nmd_bounds if x >= 500 and s in expected_caption]
+                check("both current values and the whole compound ending fit on the right at 800x600",
+                      set(s for s, _x, _y, _w, _h in caption) == set(expected_caption)
+                      and all(0 <= x <= 800 - w and 0 <= y <= 600 - h for _s, x, y, w, h in caption),
+                      repr(caption))
+            finally:
+                config.screen_width, config.screen_height = viewport_size
+                renpy.style.rebuild()
+                renpy.display.screen.prepare_screens()
+            store.nmd_caption_score = 0
+            store.nmd_caption_text = None
+            store.nmd_caption_blank = u""
+            store.nmd_caption_box = ("private.rpy", 42)
+            index = _URMIndex()
+            index.build(_urmi_all_stmts(), 0, None)
+            _nmd_cards("nmd_caption_start", 1)
             st_parity = urmnm_view()
-            st_parity.later = ((u"At ending: carol_trust is at least 2", u"0/2", "loss", "carol_trust"),)
+            st_parity.later = urmnm_later(urmnm_model(None, 1), index)
+            goals = {row[3]: row[:3] for row in st_parity.later}
+            check("the footer never prints a current collection's contents",
+                  goals.get("nmd_caption_box", (None, None, None))[1:] == (u"a collection", "loss"), repr(goals))
+            for goal, word in (("nmd_caption_text", u"cleared"), ("nmd_caption_blank", u"empty")):
+                row = goals.get(goal, (u"", None, None))
+                check("the footer distinguishes a state from the same word stored as text",
+                      row[0].endswith(u"is \u201c%s\u201d" % word) and row[1:] == (word, "loss"), repr(row))
             parity_words = _nmd_words((), pic("9_parity_footer_overview"))
             st_parity.later = ()
             check("goals footer renders 'What these choices decide later' and chips cleanly alongside overview",
                   "What these choices decide later" in parity_words
-                  and "At ending: carol_trust is at least 2" in parity_words
+                  and u"Near \u201cTake the {left} key.\u201d \u00b7 nmd_caption_score is at least 2" in _nmd_cues
+                  and not any("nmd_caption_start" in word for word in parity_words)
                   and "0/2" in parity_words,
-                  repr(parity_words))
+                  repr((_nmd_cues, parity_words)))
+            _nmd_cards("nmd_goal_types", 1)
+            goal_model = urmnm_model(None, 1)
+            store.nmd_goal_file = u'File "game/private.rpy", line 42'
+            for live, words, tone in (
+                    (u"false", u"\u201cfalse\u201d", "loss"), (True, u"true", "gain"),
+                    (False, u"false", "loss"), (None, u"cleared", "loss"),
+                    (u"", u"empty", "loss"), (0, u"0", "loss"),
+                    (2, u"2", "loss"), (-2, u"-2", "loss"),
+                    ((u"private.rpy", 42), u"a collection", "loss")):
+                store.nmd_goal_explicit = store.nmd_goal_implicit = live
+                goals = {row[3]: row[:3] for row in urmnm_later(goal_model, index)}
+                explicit = goals.get("nmd_goal_explicit", ())
+                implicit = goals.get("nmd_goal_implicit", ())
+                check("an explicit Boolean check shows the actual stored value",
+                      explicit[1:] == (words, tone), repr((live, explicit)))
+                check("an implicit check shows truthiness",
+                      implicit[1:] == ((u"true", "gain") if live else (u"false", "loss")),
+                      repr((live, implicit)))
+            check("the footer hides a filename anywhere in a current value",
+                  goals.get("nmd_goal_file", ())[1:] == (u"a script file", "loss"), repr(goals))
             # Wave 5.3 Free roam and Sandbox views drawn
             roam_cards = _nmd_cards("nmd_roam_hub", 4)
             roam_words = _nmd_words((), pic("10_free_roam"))
@@ -416,7 +554,9 @@ init 1999 python:
                 store._urmsg_here = was_here
             if was_stack is not None:
                 store._urmsg_live_stack = was_stack
-            for name in ("carol_trust", "nerve", "carol_nerve", "branch"):
+            for name in ("carol_trust", "nerve", "carol_nerve", "branch", "entry_points_being_used",
+                         "thought_bubble_active", "previous_story_chapter_finished", "next_story_chapter_unlocked",
+                         "nmd_caption_score", "nmd_caption_text", "nmd_caption_blank", "nmd_caption_box"):
                 if hasattr(store, name):
                     delattr(store, name)
 '''
@@ -499,7 +639,70 @@ WRAPPED += u"\n".join(u"    " + line for line in WRAPPED_BODY.splitlines())
 # breadth-first search has found the large check in Jill's arm.
 WRAPPED += u"\n    else:\n" + u"        pass\n" * 8
 WRAPPED += u"\n    menu:" + WRAPPED_CONTINUATION
-PROBE_FILES = {"nmd_story.rpy": (STORY + SHORT_CHECKS + WRAPPED).encode("utf-8")}
+CROWDED_CHECK = u"""
+label nmd_compound_ending:
+    if previous_story_chapter_finished and next_story_chapter_unlocked:
+        "The story stops here."
+        return
+    "The story continues."
+    jump nmd_compound_ending
+
+label nmd_long_ending_check:
+    if entry_points_being_used:
+        "The story stops here."
+        return
+    "The story continues."
+    jump nmd_long_ending_check
+
+label nmd_crowded_check:
+    if entry_points_being_used:
+        "The story stops here."
+        return
+    else:
+%s
+        "The story continues."
+    if thought_bubble_active:
+        "One more line."
+    jump nmd_crowded_check
+""" % (
+    u"        $ thought_bubble_active = True\n"
+    u"        $ thought_bubble_active = False\n"
+    u"        $ nmd_quiet_change = 2\n"
+    + u"".join(u"        $ thought_bubble_active = %s\n" % (i % 2 == 0) for i in range(2, 34))
+    + u"        $ nmd_quiet_change = 3\n"
+)
+
+CAPTION_GOAL = u'''
+label nmd_caption_start:
+    "Take the {{left} key."
+    menu:
+        "Help":
+            $ nmd_caption_score += 1
+            $ nmd_caption_text = "cleared"
+            $ nmd_caption_blank = "empty"
+            $ nmd_caption_box = "ready"
+        "Wait":
+            pass
+    if nmd_caption_score >= 2:
+        "The conductor stops to help."
+    if nmd_caption_text == "cleared" or nmd_caption_blank == "empty" or nmd_caption_box == "ready":
+        "The second route opens."
+    return
+
+label nmd_goal_types:
+    menu:
+        "Try again":
+            $ nmd_goal_explicit = True
+            $ nmd_goal_implicit = True
+            $ nmd_goal_file = "ready"
+        "Wait":
+            pass
+    if nmd_goal_explicit == True or nmd_goal_implicit or nmd_goal_file == "ready":
+        "The route opens."
+    return
+'''
+
+PROBE_FILES = {"nmd_story.rpy": (STORY + SHORT_CHECKS + WRAPPED + CROWDED_CHECK + CAPTION_GOAL).encode("utf-8")}
 PROBE_ENTRY = "_nmd_probe"
 PROBE_PIC_ENV = "URMNMD_PICTURES"
 PROBE_TAG_ENV = "URMNMD_TAG"

@@ -21,6 +21,8 @@
 
 init 999 python:
 
+    from functools import partial as _urmnm_partial
+
     _URMNM_FORK_LINES = 20      # the user's 1b(20)
 
     class _URMNMRowView(python_object):
@@ -30,7 +32,8 @@ init 999 python:
         its test, or None; chips: (words, tone) of what it changes; lit /
         faded; lines: "~N lines" on it before the ways meet, or None."""
 
-        __slots__ = ("words", "muted", "have", "have_chips", "chips", "quiet_chips", "lost", "lit", "faded", "lines")
+        __slots__ = ("words", "muted", "have", "have_chips", "chips", "quiet_chips",
+                     "effects", "effect_layout", "effect_adjustment", "lost", "lit", "faded", "lines")
 
         def __init__(self, words, muted=False):
             self.words = words
@@ -39,6 +42,9 @@ init 999 python:
             self.have_chips = ()
             self.chips = ()
             self.quiet_chips = ()
+            self.effects = ()
+            self.effect_layout = None
+            self.effect_adjustment = None
             self.lost = ()
             self.lit = False
             self.faded = False
@@ -49,7 +55,7 @@ init 999 python:
         cap: None (comes back at the meeting point), "end" (the game ends),
         "never" (never meets again); lit / faded as its row."""
 
-        __slots__ = ("words", "lines", "cap", "lit", "faded", "at")
+        __slots__ = ("words", "lines", "cap", "lit", "faded", "at", "caption_layout")
 
         def __init__(self, words, lines, cap, lit, faded, at=None):
             self.at = at
@@ -58,6 +64,7 @@ init 999 python:
             self.cap = cap
             self.lit = lit
             self.faded = faded
+            self.caption_layout = None
 
     class _URMNMSceneView(python_object):
         """One scene a free-roam or sandbox place leads to."""
@@ -230,13 +237,6 @@ init 999 python:
         if label:
             return _urmm_pretty(label)
         return u"%s:%s" % ((filename or u"?").split("/")[-1], line)
-
-    def _urmnm_lit_word(lit):
-        if isinstance(lit, bool):
-            return u"true" if lit else u"false"
-        if isinstance(lit, (type(u""), type(""))):
-            return u"%s" % (lit,)
-        return u"%s" % (lit,)
 
     def _urmnm_eval_cmp(val, op, lit, ups=0, downs=0):
         try:
@@ -493,13 +493,13 @@ init 999 python:
                 continue
             _d, site, op, lit = best
             who = _urmm_pretty(name)
-            where = _urmnm_place_name(index, site)
+            cue = urmk_scene_cue(index.where(site)[0])
             if op == "truthy":
                 cond_words = u"%s is true" % who
             elif op == "falsy":
                 cond_words = u"%s is false" % who
             else:
-                cond_words = u"%s %s %s" % (who, _URMNM_OP_WORDS[op], _urmnm_lit_word(lit))
+                cond_words = u"%s %s %s" % (who, _URMNM_OP_WORDS[op], _urmw_value_words(lit))
             is_set, now = _urm_now(name)
             passes = _urmnm_eval_cmp(now, op, lit) if is_set else False
             tone = "gain" if passes is True else "loss"
@@ -507,11 +507,12 @@ init 999 python:
                 have = urm_goal(name, op, lit)
                 if not have:
                     have = u"%s/%s" % (_urm_number(now) if is_set and _urm_isnum(now) else u"?", _urm_number(lit))
-            elif op in ("truthy", "falsy") or isinstance(lit, bool):
+            elif op in ("truthy", "falsy"):
                 have = (u"true" if now else u"false") if is_set else u"unset"
             else:
-                have = _urmnm_lit_word(now) if is_set else u"unset"
-            rows.append((u"At %s: %s" % (where, cond_words), have, tone, name))
+                have = _urmw_value_words(now) if is_set else u"unset"
+            words = u"Near %s \u00b7 %s" % (cue, cond_words) if cue else u"Later, %s" % cond_words
+            rows.append((words, have, tone, name))
             if len(rows) >= 6:
                 break
         return tuple(rows)
@@ -823,10 +824,17 @@ init 999 python:
                     if not row.have_chips:
                         row.have_chips = _urmnm_have_chips(gate, named=True)
                         row.have = row.have_chips[0][:2] if row.have_chips else None
-            if step.told and way.changes:
-                row.chips = tuple(c for c in (_urmnm_chip(ch) for ch in way.changes) if c)
-            if step.told and getattr(way, "quiet", None):
-                row.quiet_chips = tuple(c for c in (_urmnm_chip(ch) for ch in way.quiet) if c)
+            if step.told:
+                tracked = tuple((ch.order, chip) for ch, chip in
+                                ((ch, _urmnm_chip(ch)) for ch in (way.changes or ())) if chip)
+                quiet = tuple((ch.order, chip) for ch, chip in
+                              ((ch, _urmnm_chip(ch)) for ch in way.quiet) if chip)
+                row.chips = tuple(chip for _order, chip in tracked)
+                row.quiet_chips = tuple(chip for _order, chip in quiet)
+                if game:
+                    effects = tuple((order, chip, False) for order, chip in tracked)
+                    effects += tuple((order, chip, True) for order, chip in quiet)
+                    row.effects = tuple((chip, dim) for _order, chip, dim in sorted(effects))
             if lost_by_way and at < len(lost_by_way) and lost_by_way[at]:
                 row.lost = tuple(lost_by_way[at])
             # Lit marks the way the game takes; a choice's open options are
@@ -1073,9 +1081,9 @@ init 999 python:
     def _urmnm_in_menu():
         return _URMNM_IN_MENU and urmnm_story_ready()
 
-    _urm_entry_add("story_line", "Story line", u"", urmnm_story_open,
+    _urm_entry_add("story_line", URMK_STORY_WORDS, URMK_STORY_ICON, urmnm_story_open,
                    shown=_urmnm_in_menu, key="alt_K_g", key_words="Alt+G",
-                   group=1, order=11)
+                   group=1, order=11, hint=URMK_STORY_WORDS)
 
     # ---- its marks
 
@@ -1338,20 +1346,9 @@ init 999 python:
         """The first line said at a meeting point, in the game's own words,
         quoted and cut short (the user's landmark box); None when it cannot
         be read straight on (a choice, a check or a jump comes first)."""
-        at = node
-        for _i in range(steps):
-            if at is None:
-                return None
-            if isinstance(at, renpy.ast.Translate) and getattr(at, "block", None):
-                # Older engines keep each said line inside its translation block.
-                at = at.block[0]
-            if isinstance(at, renpy.ast.Say):
-                said = _urmp_plain(_urm_player_text(at.what), 48)
-                return (u"\u201c%s\u201d" % said) if said else None
-            if not isinstance(at, (renpy.ast.Label, renpy.ast.Pass)):
-                return None
-            at = getattr(at, "next", None)
-        return None
+        said = _urmw_first_say(node, steps)
+        words = _urmp_plain(_urm_player_text(said.what), 48) if said is not None else None
+        return u"\u201c%s\u201d" % words if words else None
 
     def urmnm_lane_chips(card, lane):
         """What a way that leaves the line gains or loses, on its curve's
@@ -1359,6 +1356,116 @@ init 999 python:
         if lane.at is None or lane.at >= len(card.rows):
             return ()
         return card.rows[lane.at].chips
+
+    def urmnm_chip_width(chip):
+        return urmnm_text_w(chip[0], urmnm_font_px(16, 13)) + 2 * urmk_px_cut(8)
+
+    def urmnm_check_room(card):
+        """The card follows its contents up to a screen-relative width."""
+        limit = max(1, min(urmk_px_cut(820), int(config.screen_width * .42)))
+        space = urmk_px_cut(8)
+        room = urmnm_text_w(card.title, urmnm_font_px(19, 15))
+        for row in card.rows:
+            head = urmnm_text_w(row.words, urmnm_font_px(18, 14))
+            head += sum(urmnm_chip_width(chip) + space for chip in row.have_chips)
+            if row.lit:
+                head += urmnm_text_w(u"as things stand", urmnm_font_px(14, 12)) + 2 * space
+            room = max(room, head)
+            effects = 0
+            for chip, _quiet in row.effects:
+                effects += urmnm_chip_width(chip) + space
+                if effects >= limit:
+                    return limit
+            room = max(room, effects)
+        return min(room, limit)
+
+    def _urmnm_pack_chips(chips, room, space):
+        """Pack ordered (chip, quiet) entries into lines of a measured height."""
+        size = urmnm_font_px(16, 13)
+        height = size + urmk_px_cut(12)
+        lines, line = python_list(), python_list()
+        used = 0
+        for i, (chip, quiet) in enumerate(chips):
+            actual = urmnm_chip_width(chip)
+            width = min(room, actual)
+            if used and used + space + width > room:
+                lines.append(tuple(line))
+                line, used = python_list(), 0
+            line.append((i, chip, quiet))
+            used += width + (space if used else 0)
+            if actual > room:
+                text_width = max(1, room - 2 * urmk_px_cut(8))
+                text = urmk_word(urmnm_esc_text(chip[0]), style="urmk_text",
+                                 size=size, language="unicode", layout="greedy")
+                height = max(height, int(text.size(width=text_width)[1]) + urmk_px_cut(8))
+        if line:
+            lines.append(tuple(line))
+        return tuple(lines), height
+
+    def urmnm_effect_layout(row, room):
+        key = (room, config.screen_width, config.screen_height, urmk_look.text)
+        if row.effect_layout is None or row.effect_layout[0] != key:
+            row.effect_layout = (key,) + _urmnm_pack_chips(row.effects, room, urmk_px_cut(8))
+        return row.effect_layout[1:]
+
+    def urmnm_have_layout(chips, room, space):
+        return _urmnm_pack_chips(tuple((chip, False) for chip in chips), room, space)
+
+    def _urmnm_effect_scrolled(page, pixels, value):
+        if int(value) // pixels != page:
+            renpy.restart_interaction()
+
+    def urmnm_effect_window(row, count, height, shown):
+        """Build the visible screenful plus one on either side."""
+        if row.effect_adjustment is None:
+            row.effect_adjustment = ui.adjustment()
+        adj = row.effect_adjustment
+        pixels = shown * height
+        page = min(int(adj.value) // pixels, (count - 1) // shown)
+        adj.changed = _urmnm_partial(_urmnm_effect_scrolled, page, pixels)
+        return adj, max(0, (page - 1) * shown), min(count, (page + 2) * shown)
+
+    def urmnm_cap_have(card, lane):
+        if card.numbered or lane.at is None or lane.at >= len(card.rows):
+            return ()
+        return card.rows[lane.at].have_chips
+
+    def urmnm_cap_layout(card, lane):
+        """A right-side ending's bounded width, wrapped chips, and full frame height."""
+        key = (config.screen_width, config.screen_height, urmk_look.text)
+        cached = lane.caption_layout
+        if cached is not None and cached[0] == key:
+            return cached[1:]
+        space = urmk_px_cut(6)
+        size = urmnm_font_px(16, 13)
+        condition = urmnm_text_w(lane.words, size) if lane.words else 0
+        chips = urmnm_cap_have(card, lane) + ((urmnm_cap_words(card, lane), "loss"),)
+        ideal = condition + sum(urmnm_chip_width(chip) + space for chip in chips)
+        # Share the initial 4:3 view with a full-width check, its connector,
+        # and the curve into the caption. The player can still pan the map.
+        limit = max(1, min(urmk_px_cut(520), int(config.screen_width * .27)))
+        if ideal <= limit:
+            layout = (ideal, (), 0, 0)
+        else:
+            lines, height = urmnm_have_layout(chips, limit, space)
+            body = len(lines) * height + 2 * urmk_px_cut(4)
+            if lane.words:
+                text = urmk_word(urmnm_esc_text(lane.words), style="urmk_text",
+                                 size=size, language="unicode", layout="greedy")
+                body += int(text.size(width=limit)[1]) + urmk_px_cut(3)
+            layout = (limit, lines, height, body)
+        lane.caption_layout = (key,) + layout
+        return layout
+
+    def urmnm_fork_spacing(card, gap):
+        """Allow space between captions and for the one nearest each edge."""
+        edge = urmk_px_cut(36)
+        for lane in card.lanes:
+            if lane.cap is not None and not card.numbered:
+                height = urmnm_cap_layout(card, lane)[3]
+                gap = max(gap, height + urmk_px_cut(6))
+                edge = max(edge, (height + 1) // 2 + urmk_px_cut(4))
+        return gap, edge
 
     def urmnm_fork_w(card, size):
         """The widest box on a card's lanes, as the engine sizes its words
@@ -1369,7 +1476,8 @@ init 999 python:
         for lane in card.lanes:
             if lane.cap is not None and card.numbered:
                 continue
-            w = urmnm_text_w(urmnm_cap_words(card, lane) if lane.cap else urmnm_lane_words(card, lane), size) + pad
+            w = (urmnm_cap_layout(card, lane)[0] if lane.cap else
+                 urmnm_text_w(urmnm_lane_words(card, lane), size)) + pad
             if lane.cap is None:
                 for chip in urmnm_lane_chips(card, lane):
                     w += urmnm_text_w(chip[0], size) + pad
@@ -1383,20 +1491,20 @@ init 999 python:
             widest = max(widest, w)
         return widest
 
-    def urmnm_fork_h(card, base_h, gap):
+    def urmnm_fork_h(card, base_h, gap, edge):
         """Vertical height for a card's fork box so 3+ lanes never clip."""
         back = [lane for lane in card.lanes if lane.cap is None or not card.numbered]
         tiers = (len(back) + 1) // 2
         if not tiers:
             return int(base_h)
-        half = tiers * int(gap) + urmk_px_cut(36)
+        half = tiers * int(gap) + edge
         needed = 2 * half
         return int(needed) if needed > int(base_h) else int(base_h)
 
     def urmnm_text_w(words, size):
         """The width the engine gives these words (UX 22: a size is asked)."""
         try:
-            return int(Text(words, style="urmk_text", size=size, substitute=False).size()[0])
+            return int(urmk_text_width(urmnm_esc_text(words), "urmk_text", size=size))
         except Exception:
             return int(len(words) * size * 0.55)
 
@@ -1431,17 +1539,10 @@ init 999 python:
         return out
 
     def urmnm_cap_words(card, lane):
-        """A red drop's words, naming the way it is: "3 · game over" on a
-        choice (its option's number), "Otherwise · game over" on a check."""
+        """The outcome on a red branch, with its option number for a choice."""
         # The reader cannot tell a loss from a good ending (12: "end" is any
         # `return` that ends the game): the words stay neutral.
         said = u"the game ends" if lane.cap == "end" else u"never meets again"
-        if lane.at is None:
-            return said
-        if card.numbered:
+        if card.numbered and lane.at is not None:
             return u"%d \u00b7 %s" % (lane.at + 1, said)
-        words = card.rows[lane.at].words if lane.at < len(card.rows) else None
-        if not words:
-            return said
-        words = words if len(words) <= 28 else words[:27] + u"\u2026"
-        return u"%s \u00b7 %s" % (words, said)
+        return said

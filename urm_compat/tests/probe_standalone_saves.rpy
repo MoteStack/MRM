@@ -116,14 +116,17 @@ init 1998 python:
         _ss_ok("legacy_save_written")
 
     def _ss_load(slot):
+        _ss_restart(lambda: renpy.load(slot))
+
+    def _ss_restart(action):
         try:
-            renpy.load(slot)
+            action()
         except BaseException as error:
             if type(error).__name__.startswith("Restart"):
                 renpy.game.context().init_phase = False
                 return
             raise
-        raise AssertionError("load did not restart the context")
+        raise AssertionError("load or rollback did not restart the context")
 
     def _ss_check_legacy_screens(resaved):
         ctx = renpy.game.context()
@@ -176,6 +179,11 @@ init 1998 python:
         _ss_ok("standalone_game")
         def standalone():
             _ss_require(_urm_freeze("prop_voice"), "could not freeze the standalone value")
+            store.menu = store.nvl_menu
+            report = ((("The game checked the fixture", (("A checked value", "hidden", "loss"),),
+                        ("prop_voice",)),), True)
+            renpy.show_screen("urmal_alert", report, _layer=_urmi_layer)
+            _ss_require(urmal_view()[2], "test save had no active skip stop")
         _ss_save("batch-standalone", 23, standalone)
         _ss_ok("standalone_save_written")
         for slot, number in (("batch-ordinary", 21), ("batch-standalone", 23), ("batch-legacy", 22)):
@@ -185,6 +193,24 @@ init 1998 python:
             _ss_require(restored == number, (slot, "restored value", restored))
             if slot == "batch-standalone":
                 _ss_require(_urm_is_frozen("prop_voice"), "standalone save lost the frozen value")
+                _ss_require(store.menu is store.nvl_menu, "the restored game lost its NVL menu identity")
+                _ss_require(urmal_view()[2], "active Alert report did not survive the save round-trip")
+                report = _urmal_banner()
+                for callback in config.after_load_callbacks:
+                    callback()
+                _ss_require(renpy.get_screen("urmal_alert", layer=_urmi_layer) is None,
+                            "the Alert did not clear after loading")
+                renpy.show_screen("urmal_alert", report, _layer=_urmi_layer)
+                renpy.game.log.begin(True)
+                store.menu = renpy.display_menu
+                urmal_close()
+                renpy.game.log.checkpoint(hard=True)
+                renpy.game.log.complete(True)
+                _ss_restart(lambda: renpy.game.log.rollback(1, force=True, greedy=False))
+                _ss_require(store.menu is store.nvl_menu and _urmal_banner() == report,
+                            "rollback did not restore the native menu and live Alert report")
+                urmal_close()
+                _ss_ok("menu_and_alert_rolled_back")
                 _ss_ok("standalone_save_loaded")
             elif slot == "batch-legacy":
                 saved_scopes = _ss_check_legacy_screens(False)
@@ -201,6 +227,7 @@ init 1998 python:
                 _ss_ok("legacy_scopes_resaved_and_reloaded")
             else:
                 _ss_require(not _urm_is_frozen("prop_voice"), "ordinary save unexpectedly froze the value")
+                _ss_require(store.menu is renpy.display_menu, "the ordinary save lost its ADV menu identity")
                 _ss_ok("ordinary_save_loaded")
 
     def _ss_lint():

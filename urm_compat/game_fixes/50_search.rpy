@@ -665,6 +665,8 @@ init 999 python:
             self.result_query = None     # query st.result was computed for
             self.shown = python_set()    # names the lines show ([name])
             self.notes = python_dict()   # path -> its note, until a value changes
+            self.scenes = python_dict()  # label -> safe scene cue
+            self.scene_stamp = None     # language and display-name revision
             self.result = None           # _URMCPResult of the query
             self.selected = None         # a path, or a line
             self.selected_line = None    # the exact line or choice behind the selected position
@@ -1428,7 +1430,7 @@ init 999 python:
                     or not _urmcp_result_language(st, st.result)):
                 st.result = _urmcp_find(st.query)
                 st.result_query = st.query
-            st.room = _urmcp_screenful()
+            _urmcp_reset_room(st)
         else:
             st.reading = True
             st.result = None
@@ -1450,7 +1452,7 @@ init 999 python:
                     return          # the queued query will use this catalog
                 st.result = result if result is not None else _URMCPResult()
                 st.result_query = st.query
-                st.room = _urmcp_screenful()
+                _urmcp_reset_room(st)
                 renpy.restart_interaction()
 
             _urm_work_slices("search open", job, then, first=True)
@@ -1498,10 +1500,10 @@ init 999 python:
         st.query = text
         st.undo = None
         st.editing = None
-        st.room = _urmcp_screenful()
         _urm_work_cancel("search")
         st.language_reading = False
         _urmcp_run()
+        _urmcp_reset_room(st)
         st.result_query = text
         renpy.restart_interaction()
 
@@ -1529,7 +1531,7 @@ init 999 python:
                     if isinstance(said, _URMWorkDone):
                         st.result = said.result
                         st.result_query = text
-                        st.room = _urmcp_screenful()
+                        _urmcp_reset_room(st)
                         renpy.restart_interaction()
                         return
                     if time.time() >= end:
@@ -1537,7 +1539,7 @@ init 999 python:
             except StopIteration:
                 st.result = _URMCPResult()
                 st.result_query = text
-                st.room = _urmcp_screenful()
+                _urmcp_reset_room(st)
                 renpy.restart_interaction()
                 return
 
@@ -1577,7 +1579,7 @@ init 999 python:
             st.language_reading = False
             st.result = result
             st.result_query = text
-            st.room = _urmcp_screenful()
+            _urmcp_reset_room(st)
             renpy.restart_interaction()
 
         _urm_work_slices("search", job, then, first=True)
@@ -1590,6 +1592,7 @@ init 999 python:
                 renpy.get_screen("urmcp_page", layer="screens")):
             return
         st.search_language = language
+        st.notes.clear()
         _urmcp_clear_story_selection(st)
         st.result = _URMCPResult()
         st.result_query = None
@@ -1602,9 +1605,9 @@ init 999 python:
         st = _urmcp_state()
         st.pill = pill
         st.undo = None
-        st.room = _urmcp_screenful()
         if st.result is None:
             _urmcp_run()
+        _urmcp_reset_room(st)
         renpy.restart_interaction()
 
     def urmcp_tab(tab):
@@ -2109,6 +2112,13 @@ init 999 python:
             return None
         return None
 
+    def _urmcp_sync_cues(st):
+        stamp = (_urmcp_language(), _urm_player_text_revision())
+        if stamp != st.scene_stamp:
+            st.notes.clear()
+            st.scenes.clear()
+            st.scene_stamp = stamp
+
     def _urmcp_where(index, site):
         try:
             label = index.where(site)[0]
@@ -2116,7 +2126,12 @@ init 999 python:
             return None
         if not label:
             return None
-        return _urmm_pretty(label.split(".")[-1])
+        st = _urmcp_state()
+        _urmcp_sync_cues(st)
+        if label not in st.scenes:
+            cue = urmk_scene_cue(label)
+            st.scenes[label] = cue.replace("{", "{{") if cue else None
+        return st.scenes[label]
 
     def _urmcp_read_at_all(path):
         """True when the story's tests read this name, False when they never
@@ -2183,26 +2198,26 @@ init 999 python:
                     _gap, target, site, op, literal = unmet[0]
                     scene = _urmcp_where(index, site)
                     words = urm_goal(path, op, literal) or (u"needs %s" % (_urm_number(target),))
-                    return (words + (u" in %s" % scene if scene else u""), "loss")
+                    return (words + (u" near %s" % scene if scene else u""), "loss")
                 if met:
                     scene = _urmcp_where(index, met[-1][1])
-                    return ((u"opens %s" % scene) if scene else u"passes every check", "gain")
+                    return ((u"opens a scene near %s" % scene) if scene else u"passes its check", "gain")
             if kind == "bool" and switches:
                 site, op = switches[0]
                 scene = _urmcp_where(index, site)
                 wanted = op == "truthy"
                 if bool(value) == wanted:
-                    return ((u"opens %s" % scene) if scene else u"passes its check", "gain")
-                return ((u"%s needs %s" % (scene, u"true" if wanted else u"false")) if scene
-                        else (u"needs %s" % (u"true" if wanted else u"false")), "loss")
+                    return ((u"opens a scene near %s" % scene) if scene else u"passes its check", "gain")
+                return (u"needs %s%s" % (u"true" if wanted else u"false",
+                                        u" near %s" % scene if scene else u""), "loss")
             if kind == "text" and goals:
                 for site, op, literal in goals:
                     if op == "==" and literal == value:
                         scene = _urmcp_where(index, site)
-                        return ((u"opens %s" % scene) if scene else u"passes its check", "gain")
+                        return ((u"opens a scene near %s" % scene) if scene else u"passes its check", "gain")
             site = (goals[0][0] if goals else switches[0][0] if switches else others[0] if others else None)
             scene = _urmcp_where(index, site) if site is not None else None
-            return ((u"checked in %s" % scene) if scene else u"checked by the story", "plain")
+            return ((u"checked near %s" % scene) if scene else u"checked by the story", "plain")
         read = _urmcp_read_at_all(path)
         if read is None or read:
             return None
@@ -2251,7 +2266,7 @@ init 999 python:
             words = u"%s" % (_urm_number(target) if _urm_isnum(target) else target,)
             scene = scenes[0] if len(scenes) == 1 else None
             if target == ahead and _urm_isnum(target):
-                words += (u" \u00b7 %s needs this" % scene) if scene else u" \u00b7 needed next"
+                words += (u" \u00b7 needed near %s" % scene) if scene else u" \u00b7 needed next"
                 out.append((words, target, "warn"))
             else:
                 if scene:
@@ -2303,14 +2318,14 @@ init 999 python:
                     said.append(u"%s (%s)" % (scene, u", ".join(words)))
                 else:
                     said.append(scene)
-            parts.append(u"Checked in %s." % u", ".join(said))
+            parts.append(u"Checked near %s." % u", ".join(said))
         changed = python_list()
         for record in index.writes.get(path) or ():
             scene = _urmcp_where(index, record[0])
             if scene and scene not in changed:
                 changed.append(scene)
         if changed:
-            parts.append(u"Changed in %s." % u", ".join(changed[:3]))
+            parts.append(u"Changed near %s." % u", ".join(changed[:3]))
         if not parts:
             note = urmcp_note(path)
             if note is not None:
@@ -2725,6 +2740,7 @@ init 999 python:
 
     def _urmcp_note_of(path):
         st = _urmcp_state()
+        _urmcp_sync_cues(st)
         if path in st.notes:
             return st.notes[path]
         try:
@@ -2775,12 +2791,26 @@ init 999 python:
         if value >= adj.range - 2 * adj.page:
             st = _urmcp_state()
             room = getattr(st, "room", _URMCP_ROOM)
-            if st.result is not None and room < 8 * _URMCP_ROWS:
-                st.room = room + _urmcp_screenful()
+            total = sum(min(len(getattr(st.result, group)), _URMCP_ROWS)
+                        for group in _URMCP_GROUPS.get(st.pill, ())
+                        if group != "engine" or st.engine_open or st.pill == "engine") if st.result else 0
+            if room < total:
+                st.room = min(total, room + _urmcp_screenful())
                 renpy.restart_interaction()
         return None
 
-    urmcp_rows_adj = ui.adjustment(changed=_urmcp_scrolled)
+    def _urmcp_rows_ranged(adj):
+        if adj.range == 0:
+            _urmcp_scrolled(0)
+
+    urmcp_rows_adj = ui.adjustment(changed=_urmcp_scrolled, ranged=_urmcp_rows_ranged)
+
+    def _urmcp_reset_room(st):
+        st.room = _urmcp_screenful()
+        # Ren'Py reports a range only when its measurement changes. Make the
+        # next layout report zero even if the previous result also fit.
+        if not urmcp_rows_adj.range:
+            urmcp_rows_adj.range = 1
 
     def _urmcp_rows_top():
         """A rows list shown afresh (Search opened, the page switched, back
@@ -2788,7 +2818,7 @@ init 999 python:
         a list with an adjustment of its own did: the shared one would keep
         the last scroll."""
 
-        _urmcp_state().room = _urmcp_screenful()
+        _urmcp_reset_room(_urmcp_state())
         urmcp_rows_adj.change(0)
 
     def urmcp_var_rows(group):

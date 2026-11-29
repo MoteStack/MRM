@@ -191,7 +191,7 @@ init 1999 python:
     # (row 2) a verdict, as 85_alerts draws them
     probe_names = [u"Elena love"]
 
-    def urmal_view():
+    def urmal_view(report=None):
         return (u"Elena love checked in Chapter 4",
                 [(u'The choice "Walk her home" needs it', u"you have 1, needs 3", "loss"),
                  (u"Elena knows the secret", u"passes: what it gates plays now", "gain")],
@@ -203,7 +203,7 @@ init 1999 python:
     def urmal_stop(name):
         pass
 
-    def _urmi_safe(text):
+    def urmal_name_words(text):
         return text
 
     def _probe_png(w, h, colour_at):

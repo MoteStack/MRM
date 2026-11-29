@@ -22,8 +22,8 @@
             return name
         return match.group()
 
-    def _urmp_plain(text, limit=110):
-        """Dialogue as plain words: tags dropped, [names] filled in, braces escaped."""
+    def _urmp_plain(text, limit=110, escape_tags=True):
+        """Dialogue as plain words, optionally escaped for immediate display."""
 
         try:
             text = u"%s" % (text,)
@@ -37,5 +37,5 @@
         text = u" ".join(text.split())
         if len(text) > limit:
             text = text[:limit - 3].rstrip() + u"..."
-        return text.replace("{", "{{")
+        return text.replace("{", "{{") if escape_tags else text
 

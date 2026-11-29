@@ -4,6 +4,8 @@
 
     _URM_MAX_ROWS = 6
     _URM_MAX_GUARD_CHARS = 18
+    URMK_STORY_WORDS = u"Story line"
+    URMK_STORY_ICON = u"\ue922"
 
     # Material Icons, from the font behind style_suffix 'icon'. That style is
     # `is x52URM_text` with no hover_font, so these do not change face when the
@@ -280,7 +282,7 @@
             return u"%s/%s" % (_urm_number(now), _urm_number(literal))
         return u"%s (%s%s)" % (_urm_number(now), _URM_GOAL_NEED[op], _urm_number(literal))
 
-    def urm_goal_words(test):
+    def urm_goal_words(test, direct=False):
         """urm_goal for a test written as code (elena_love >= 3) of one name
         against a number, when the name holds a number now; None for any
         other test or value."""
@@ -288,6 +290,8 @@
         import re
         m = re.match(r"^\s*([A-Za-z_][\w.]*)\s*(>=|>|<=|<)\s*(-?\d+(?:\.\d+)?)\s*$", test or "")
         if m is None:
+            return None
+        if direct and "." in m.group(1):
             return None
         known, now = _urm_now(m.group(1))
         if not known or not _urm_isnum(now):

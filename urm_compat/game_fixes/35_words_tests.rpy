@@ -96,10 +96,15 @@
             node = _urmsg_parse(text, "eval").body
         except Exception:
             return False, None
+        return _urmw_scalar_node(node)
+
+    def _urmw_scalar_node(node):
         if isinstance(node, _urmsg_ast.UnaryOp) and isinstance(node.op, _urmsg_ast.UAdd):
             ok, value = _urmsg_literal(node.operand)
             return (True, value) if ok and _urm_isnum(value) else (False, None)
         return _urmsg_literal(node)
+
+    _URMW_SCRIPT_FILE = _urmm_re.compile(r"\.rpym?c?\b", _urmm_re.I)
 
     def _urmw_hidden_source(value):
         """Use one neutral description wherever a chip knows a script location."""
@@ -109,9 +114,28 @@
             return None
         if _urmsg_lookup(value) is not None:
             return u"a scene"
-        if value.lower().endswith((".rpy", ".rpyc", ".rpym", ".rpymc")):
+        if _URMW_SCRIPT_FILE.search(value):
             return u"a script file"
         return None
+
+    def _urmw_value_words(value):
+        """A scalar in plain words, with its type visible and source locations private."""
+        hidden = _urmw_hidden_source(value)
+        if hidden:
+            return hidden
+        if value is None:
+            return u"cleared"
+        if isinstance(value, bool):
+            return u"true" if value else u"false"
+        if isinstance(value, type(b"")):
+            value = value.decode("utf-8", "replace")
+        if isinstance(value, _urmsg_texts):
+            return u"\u201c%s\u201d" % value if value else u"empty"
+        if type(value) in (type(0), type(1 << 70), type(0.0)):
+            return u"%s" % (value,)
+        if isinstance(value, (python_list, tuple, python_dict, python_set, frozenset)):
+            return u"a collection"
+        return u"a value"
 
     def urm_map_chip(text, with_value=False):
         """
@@ -239,29 +263,65 @@
     def _urmw_dice(text):
         return "renpy.random" in text or "random." in text
 
-    # A test of the device the game runs on (Summer with Mia's
-    # `if renpy.variant("pc"):`): the engine's fixed answer, worked out like
-    # a plain test (_urm_calls, 13_now). Said for the names a player knows;
-    # any other stays unsaid.
-    _URMW_VARIANT = _urmm_re.compile(
-        r"""^\s*(not\s+)?renpy\.variant\(\s*(?:"(\w+)"|'(\w+)')\s*\)\s*$""")
+    # Describe tests of known engine variants without asking the engine which
+    # one holds. Current-state evaluation is handled by the normal reader.
     _URMW_DEVICES = python_dict((
         ("pc", "a PC"), ("mobile", "a phone or tablet"), ("android", "Android"),
         ("ios", "iOS"), ("touch", "a touch screen"), ("web", "the web"),
         ("tablet", "a tablet"), ("phone", "a phone"), ("tv", "a TV"),
     ))
 
-    def _urmw_device(text):
-        """'renpy.variant("pc")' -> 'on a PC', 'not renpy.variant("pc")' ->
-        'not on a PC'; None for any other test."""
-
-        m = _URMW_VARIANT.match(text)
-        if m is None:
+    def _urmw_device_node(node, negative=False, depth=0, nested=False):
+        if depth > 4:
             return None
-        device = _URMW_DEVICES.get(m.group(2) or m.group(3))
+        kind = _urmsg_kind_of(node)
+        if kind == "UnaryOp" and _urmsg_kind_of(node.op) == "Not":
+            return _urmw_device_node(node.operand, not negative, depth + 1, nested)
+        if kind == "Compare" and len(node.ops) == 1:
+            op = _urmsg_kind_of(node.ops[0])
+            if op not in ("Eq", "NotEq"):
+                return None
+            left = node.left
+            right = node.comparators[0]
+            literal, value = _urmsg_literal(right)
+            if not literal or not isinstance(value, bool):
+                literal, value = _urmsg_literal(left)
+                left = right
+            if literal and isinstance(value, bool):
+                opposite = value == (op == "NotEq")
+                return _urmw_device_node(left, negative != opposite, depth + 1, nested)
+            return None
+        if kind == "BoolOp" and len(node.values) <= 16:
+            parts = tuple(_urmw_device_node(part, negative, depth + 1, nested=True)
+                          for part in node.values)
+            if any(part is None for part in parts):
+                return None
+            both = (_urmsg_kind_of(node.op) == "And") != negative
+            words = (u" and\u00a0" if both else u" or\u00a0").join(parts)
+            return u"(%s)" % words if nested else words
+        if kind != "Call" or len(node.args) != 1 or node.keywords:
+            return None
+        if (getattr(node, "starargs", None) is not None
+                or getattr(node, "kwargs", None) is not None):
+            return None
+        fn = node.func
+        if (_urmsg_kind_of(fn) != "Attribute" or fn.attr != "variant"
+                or _urmsg_kind_of(fn.value) != "Name" or fn.value.id != "renpy"):
+            return None
+        literal, value = _urmsg_literal(node.args[0])
+        device = _URMW_DEVICES.get(value) if literal and isinstance(value, _urmsg_texts) else None
         if device is None:
             return None
-        return ("not on " if m.group(1) else "on ") + device
+        return (u"not on " if negative else u"on ") + device
+
+    def _urmw_device(text):
+        if "variant" not in text:
+            return None
+        try:
+            node = _urmsg_parse(text, "eval").body
+        except (SyntaxError, ValueError, TypeError):
+            return None
+        return _urmw_device_node(node)
 
     def _urmw_one(text, was=False, flags=False):
         """One part of a test in words: a plain test (_urmw_simple), or with
@@ -403,6 +463,44 @@
             return _urmw_value_chip(who if named else "you", ": ", val_word, tone, with_value)
         return None
 
+
+    def _urmw_first_say(node, steps=12, played=False):
+        """Return a leading line reached directly, without crossing a check or choice."""
+        translate = renpy.ast.Translate
+        translate_say = getattr(renpy.ast, "TranslateSay", translate)
+        for _i in range(steps):
+            if (played and isinstance(node, (translate, translate_say))
+                    and node.language is None and node.identifier):
+                try:
+                    first = renpy.game.script.translator.lookup_translate(node.identifier, node.alternate)
+                except (AttributeError, IndexError, KeyError):
+                    return None
+                node = first[0] if isinstance(first, tuple) else first
+            elif isinstance(node, translate) and node.block:
+                node = node.block[0]
+            if isinstance(node, renpy.ast.Say):
+                return node
+            if not isinstance(node, (renpy.ast.Label, renpy.ast.Pass)):
+                return None
+            node = getattr(node, "next", None)
+        return None
+
+    _URMW_CUE_LABEL = _urmm_re.compile(r"\b\w+_\w+\b")
+
+    def urmk_scene_cue(label):
+        """A scene's own leading dialogue, when it can safely stand in for a title."""
+        node = _urmw_first_say(_urmsg_lookup(label), played=True) if label else None
+        if node is None or not node.what:
+            return None
+        text = _urm_player_text(node.what)
+        if not text or "[" in text:
+            return None
+        text = _urmp_plain(text, escape_tags=False)
+        if not text or _URMW_CUE_LABEL.search(text) or _urmw_hidden_source(text):
+            return None
+        return u"\u201c%s\u201d" % _urm_clip(text, 48)
+
+
     import io as _urmw_io
     import tokenize as _urmw_tokenize
     _URMW_BOOL_WORD = _urmm_re.compile(r"\b(?:and|or)\b")
@@ -463,29 +561,29 @@
         literal, constant = _urmsg_literal(node)
         if literal and isinstance(constant, bool):
             return u"true" if constant else u"false"
+        if isinstance(node, _urmsg_ast.Compare) and len(node.ops) == 1:
+            path = _urmsg_name(node.left)
+            literal, value = _urmw_scalar_node(node.comparators[0])
+            op = _urmsg_kind_of(node.ops[0])
+            words = (_URMM_SAY_OP.get(_URMSG_OPS.get(op)) if value is not None or op not in ("Is", "IsNot")
+                     else (u"is" if op == "Is" else u"is not"))
+            if path and _urmw_match(path) and literal and words:
+                return u"%s %s %s" % (_urmm_pretty(path), words, _urmw_value_words(value))
+            return u"by chance" if _urmw_corner_chance(node) else u"a game check"
         text = _urmsg_unparse(node)
-        m = _urmw_match(text, quoted=True) if text else None
+        m = _urmw_match(text) if text else None
         if m is None:
             return u"by chance" if _urmw_corner_chance(node) else u"a game check"
-        who, op = _urmm_pretty(m.group(2)), m.group(3)
-        if not op:
-            return u"%s is %s" % (who, u"false" if m.group(1) else u"true")
-        ok, value = _urmsg_literal(node.comparators[0])
-        if not ok:
-            return u"a game check"
-        hidden = _urmw_hidden_source(value)
-        if hidden:
-            value = hidden
-        elif isinstance(value, _urmsg_texts):
-            value = (u"\u201c%s\u201d" % value) if value else u"empty"
-        else:
-            value = _urmm_value(u"%s" % (value,))
-        return u"%s %s %s" % (who, _URMM_SAY_OP[op], value)
+        return u"%s is %s" % (_urmm_pretty(m.group(2)), u"false" if m.group(1) else u"true")
 
     def _urmw_corner_group(node, depth=0):
         if depth > 4:
             return None
         kind = _urmsg_kind_of(node)
+        if depth == 0 or kind in ("Call", "Compare", "UnaryOp"):
+            device = _urmw_device_node(node, nested=bool(depth))
+            if device is not None:
+                return device
         if kind == "BoolOp":
             if len(node.values) > 16:
                 return None
@@ -503,20 +601,26 @@
             return u"not\u00a0%s" % part if part.startswith("(") else u"not\u00a0(%s)" % part
         return _urmw_corner_leaf(node)
 
-    def _urmw_corner_fallback(text):
+    def _urmw_has_location(node):
+        for part in _urmsg_ast.walk(node):
+            literal, value = _urmsg_literal(part)
+            if literal and _urmw_hidden_source(value):
+                return True
+        return False
+
+    def _urmw_corner_fallback(text, hide_locations=False):
         """One bounded, grouped summary, even when an operand is opaque."""
 
-        device = _urmw_device(text)
-        if device is not None:
-            return device[:1].upper() + device[1:]
         try:
             node = _urmsg_parse(text, "eval").body
-            words = _urmw_corner_group(node)
+            if hide_locations and _urmw_has_location(node):
+                return u"Check about a script location"
+            words = (_urmw_flag(text) if hide_locations else None) or _urmw_corner_group(node)
         except Exception:
             words = None
         if words is None or len(words) > 144:
             return u"Depends on a game check"
-        if words in (u"by chance", u"a game check"):
+        if words in (u"by chance", u"a game check") or words.startswith((u"on ", u"not on ")):
             return words[:1].upper() + words[1:]
         return words
 

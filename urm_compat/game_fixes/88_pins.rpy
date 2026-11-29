@@ -503,6 +503,8 @@ init 999 python:
             renpy.display.focus.take_focuses = _urmpin_wrap(renpy.display.focus.take_focuses)
         if _urmpin_overlay not in config.overlay_functions:
             config.overlay_functions.append(_urmpin_overlay)
+            _urm_nonchoice_surfaces.append(_urmpin_overlay)
+            _urm_nonchoice_surfaces.append(_urmpin_view)
         if not any(getattr(c, "_urmpin", False) for c in config.fast_skipping_callbacks):
             config.fast_skipping_callbacks.append(_urmpin_fast_skipping)
         if not any(getattr(c, "_urmpin", False) for c in config.all_character_callbacks):

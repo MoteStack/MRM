@@ -1,8 +1,12 @@
 init 999 python:
 
-    # The build copies this same version to the first lines of URM_fix.bat.
+    # The build copies this version to the first lines of MRM_Install.bat.
     # Keep this in sync with the stable release tag.
-    URMU_VERSION = "1.0.0"
+    URMU_VERSION = "1.1.0"
+    _URMU_NOTES = {
+        "1.1.0": ("v1.1.0", "New Choices and Check ahead cards, dialogue coverage in Quick access, "
+                   "and clearer Story line checks, navigation, and alerts."),
+    }
     _URMU_REPO = "https://github.com/MoteStack/MRM"
     _URMU_LATEST = "https://api.github.com/repos/MoteStack/MRM/releases/latest"
     _URMU_ASSET_HOSTS = ("release-assets.githubusercontent.com", "objects.githubusercontent.com",
@@ -235,9 +239,8 @@ init 999 python:
     def _urmu_can_apply():
         return _urm_os.name == "nt"
 
-    def _urmu_page():
-        release = _urmu_state().release
-        return _URMU_REPO + ("/releases/tag/" + release[1] if release else "/releases")
+    def _urmu_page(tag=None):
+        return _URMU_REPO + ("/releases/tag/" + tag if tag else "/releases")
 
     def _urmu_review():
         if _urmu_state().release is not None:

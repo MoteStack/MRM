@@ -56,8 +56,8 @@ screen urmnm_story():
                 hbox:
                     yalign .5
                     spacing urmk_px_cut(14)
-                    add urmk_word(u'', style='urmk_icon', size=urmk_px_cut(32), color=urmk_colour('accent-ink'), yalign=0.5)
-                    add urmk_word(('Sandbox' if _urmnmMode == 'sandbox' else 'Story line'), style='urmk_text', font=_urmnmMedium, size=urmnm_font_px(28, 20), color=_urmnmInk, yalign=0.5)
+                    add urmk_word(URMK_STORY_ICON, style='urmk_icon', size=urmk_px_cut(32), color=urmk_colour('accent-ink'), yalign=0.5)
+                    add urmk_word(('Sandbox' if _urmnmMode == 'sandbox' else URMK_STORY_WORDS), style='urmk_text', font=_urmnmMedium, size=urmnm_font_px(28, 20), color=_urmnmInk, yalign=0.5)
                 hbox:
                     xalign 1.0
                     yalign .5
@@ -208,9 +208,10 @@ screen urmnm_step_slot(idx, total, opened, row_h, fork_w, fork_h):
         use urmnm_roam_card(_urmnmK, idx, opened, total)
     elif _urmnmK is not None:
         $ _urmnmSplit = urmnm_check_split(_urmnmK)
-        $ _urmnmFh = urmnm_fork_h(_urmnmK, fork_h, _urmnmS(56))
+        $ _urmnmGap, _urmnmEdge = urmnm_fork_spacing(_urmnmK, _urmnmS(56))
+        $ _urmnmFh = urmnm_fork_h(_urmnmK, fork_h, _urmnmGap, _urmnmEdge)
         $ _urmnmCw = _urmnmS(100)
-        $ _urmnmBack = urmnm_lane_rows(_urmnmK, _urmnmFh, _urmnmS(56))
+        $ _urmnmBack = urmnm_lane_rows(_urmnmK, _urmnmFh, _urmnmGap)
         $ _urmnmFw = max(fork_w + (_urmnmS(180) if _urmnmSplit else 0), urmnm_fork_w(_urmnmK, urmnm_font_px(16, 13)) + 2 * _urmnmCw + _urmnmS(40))
         $ _urmnmHome = [l for l, _y in _urmnmBack if l.cap is None]
         $ _urmnmCaps = [l for l in _urmnmK.lanes if l.cap] if _urmnmK.numbered else []
@@ -251,6 +252,7 @@ screen urmnm_step_slot(idx, total, opened, row_h, fork_w, fork_h):
                 elif _urmnmK.versions is not None:
                     use urmnm_versions(_urmnmK, idx, opened)
                 else:
+                    $ _urmnmRoom = urmnm_check_room(_urmnmK) if not _urmnmK.numbered else None
                     frame:
                         style 'urmk_frame'
                         background urmnm_card_ground(not _urmnmK.numbered)
@@ -260,7 +262,10 @@ screen urmnm_step_slot(idx, total, opened, row_h, fork_w, fork_h):
                             add urmk_word(_urmnmK.title, style='urmk_text', font=_urmnmMedium, size=urmnm_font_px(19, 15), color=_urmnmInk)
                             for _urmnmRItem index _urmnmRItem[0] in enumerate(_urmnmK.rows):
                                 $ _urmnmN, _urmnmR = _urmnmRItem
-                                use urmnm_row(_urmnmR, (_urmnmN + 1) if _urmnmK.numbered else None)
+                                if _urmnmK.numbered:
+                                    use urmnm_row(_urmnmR, _urmnmN + 1)
+                                else:
+                                    use urmnm_check_row(_urmnmR, _urmnmRoom)
                 # A choice's way that ends drops under its card cleanly in stacked rows.
                 fixed:
                     xysize (_urmnmS(260) if _urmnmCaps else 0, _urmnmSlotH)
@@ -299,7 +304,8 @@ screen urmnm_step_slot(idx, total, opened, row_h, fork_w, fork_h):
                                         add urmk_word(urmnm_esc_text(_urmnmR.words), style='urmk_text', size=urmnm_font_px(16, 13), color=urmk_colour('disabled' if _urmnmR.faded else 'ink'), yalign=0.5)
                                         if _urmnmR.lit:
                                             add urmk_word('as things stand', style='urmk_text', italic=True, size=urmnm_font_px(14, 12), color=_urmnmMuted, yalign=0.5)
-                    for _urmnmL, _urmnmY in _urmnmBack:
+                    for _urmnmLaneItem index _urmnmLaneItem[0].at in _urmnmBack:
+                        $ _urmnmL, _urmnmY = _urmnmLaneItem
                         $ _urmnmPx = (_urmnmFw // 2) if _urmnmL.cap is None else _urmnmCw
                         $ _urmnmAx = .5 if _urmnmL.cap is None else 0.0
                         add urmnm_curve(_urmnmCw, _urmnmFh, 0, _urmnmFh // 2, _urmnmCw, _urmnmY, (_urmnmRed if _urmnmL.cap else _urmnmLine), _urmnmBar)
@@ -316,7 +322,7 @@ screen urmnm_step_slot(idx, total, opened, row_h, fork_w, fork_h):
                             background urmk_pill(urmk_colour('row-on' if _urmnmL.lit else 'surface-2'), _urmnmS(8))
                             padding (_urmnmS(10), _urmnmS(4))
                             if _urmnmL.cap:
-                                add urmk_word(urmnm_esc_text(urmnm_cap_words(_urmnmK, _urmnmL)), style='urmk_text', size=urmnm_font_px(16, 13), color=urmk_colour('disabled') if _urmnmL.faded else _urmnmInk)
+                                use urmnm_check_end(_urmnmK, _urmnmL)
                             else:
                                 hbox:
                                     spacing _urmnmS(6)
@@ -405,10 +411,108 @@ screen urmnm_row(r, n):
         if r.lit:
             add urmk_word('as things stand', style='urmk_text', italic=True, size=urmnm_font_px(14, 12), color=urmk_colour('ink-muted'), yalign=0.5)
 
-screen urmnm_chip(words, tone, name=None, tip=None, faded=False):
+screen urmnm_check_row(row, room):
+    $ _urmnmS = urmk_px_cut
+    $ _urmnmSpace = _urmnmS(8)
+    $ _urmnmFont = urmnm_font_px(18, 14)
+    $ _urmnmHave = row.have_chips
+    $ _urmnmStand = urmnm_text_w('as things stand', urmnm_font_px(14, 12)) + _urmnmSpace if row.lit else 0
+    $ _urmnmHaveW = sum(map(urmnm_chip_width, _urmnmHave)) + len(_urmnmHave) * _urmnmSpace
+    $ _urmnmInline = urmnm_text_w(row.words, _urmnmFont) + _urmnmHaveW + _urmnmStand <= room
+    $ _urmnmInk = urmk_colour('disabled' if row.faded else ('ink-muted' if row.muted else 'ink'))
+    vbox:
+        xsize room
+        spacing _urmnmS(4)
+        if _urmnmInline:
+            hbox:
+                spacing _urmnmSpace
+                add urmk_word(urmnm_esc_text(row.words), style='urmk_text', italic=row.muted, size=_urmnmFont, color=_urmnmInk, yalign=0.5)
+                use urmnm_check_have(_urmnmHave, row.lit, row.faded)
+        else:
+            add urmk_word(urmnm_esc_text(row.words), style='urmk_text', italic=row.muted, size=_urmnmFont, color=_urmnmInk, xmaximum=room, language='unicode', layout='greedy')
+            $ _urmnmNowLines, _urmnmNowHeight = urmnm_have_layout(_urmnmHave, room, _urmnmSpace)
+            for _urmnmLine index _urmnmLine[0][0] in _urmnmNowLines:
+                use urmnm_chip_line(_urmnmLine, room, _urmnmNowHeight, row.faded, _urmnmSpace, effects=False)
+            if row.lit:
+                use urmnm_check_have((), True, row.faded)
+        if row.effects:
+            $ _urmnmBar = max(3, _urmnmS(6))
+            $ _urmnmLimit = _urmnmS(180)
+            $ _urmnmInner = room - _urmnmBar - _urmnmSpace
+            $ _urmnmLines, _urmnmHeight = urmnm_effect_layout(row, _urmnmInner)
+            $ _urmnmShown = max(1, _urmnmLimit // _urmnmHeight)
+            if len(_urmnmLines) > _urmnmShown:
+                $ _urmnmEffectAdj, _urmnmFirst, _urmnmLast = urmnm_effect_window(row, len(_urmnmLines), _urmnmHeight, _urmnmShown)
+                viewport:
+                    xsize _urmnmInner
+                    ysize _urmnmShown * _urmnmHeight
+                    yadjustment _urmnmEffectAdj
+                    mousewheel True
+                    draggable True
+                    scrollbars 'vertical'
+                    vscrollbar_xsize _urmnmBar
+                    vscrollbar_base_bar urmk_pill(urmk_colour('track'), _urmnmBar // 2)
+                    vscrollbar_thumb urmk_pill(urmk_colour('thumb'), _urmnmBar // 2)
+                    vscrollbar_hover_thumb urmk_pill(urmk_colour('thumb-hover'), _urmnmBar // 2)
+                    vbox:
+                        spacing 0
+                        null height _urmnmFirst * _urmnmHeight
+                        for _urmnmLine index _urmnmLine[0][0] in _urmnmLines[_urmnmFirst:_urmnmLast]:
+                            use urmnm_chip_line(_urmnmLine, _urmnmInner, _urmnmHeight, row.faded, _urmnmSpace)
+                        null height (len(_urmnmLines) - _urmnmLast) * _urmnmHeight
+            else:
+                for _urmnmLine index _urmnmLine[0][0] in _urmnmLines:
+                    use urmnm_chip_line(_urmnmLine, _urmnmInner, _urmnmHeight, row.faded, _urmnmSpace)
+
+screen urmnm_check_have(chips, lit, faded):
+    for _urmnmItem index _urmnmItem[0] in enumerate(chips):
+        $ _urmnmC = _urmnmItem[1]
+        $ _urmnmWords, _urmnmTone, _urmnmName = urmnm_chip_parts(_urmnmC)
+        use urmnm_chip(_urmnmWords, _urmnmTone, _urmnmName, faded=faded)
+    if lit:
+        add urmk_word('as things stand', style='urmk_text', italic=True, size=urmnm_font_px(14, 12), color=urmk_colour('ink-muted'), yalign=0.5)
+
+screen urmnm_chip_line(chips, room, height, faded, space, effects=True):
+    hbox:
+        xsize room
+        ysize height
+        spacing space
+        for _urmnmItem index _urmnmItem[0] in chips:
+            $ _urmnmI, _urmnmC, _urmnmQuiet = _urmnmItem
+            $ _urmnmWords, _urmnmTone, _urmnmName = urmnm_chip_parts(_urmnmC)
+            $ _urmnmTip = urmnm_chip_tip(_urmnmWords, quiet=_urmnmQuiet) if effects else None
+            use urmnm_chip(_urmnmWords, _urmnmTone, _urmnmName, _urmnmTip, faded=(faded or _urmnmQuiet), room=room)
+
+screen urmnm_check_end(card, lane):
+    $ _urmnmS = urmk_px_cut
+    $ _urmnmFont = urmnm_font_px(16, 13)
+    $ _urmnmSpace = _urmnmS(6)
+    $ _urmnmRoom, _urmnmLines, _urmnmHeight = urmnm_cap_layout(card, lane)[:3]
+    $ _urmnmInk = urmk_colour('disabled' if lane.faded else 'ink')
+    $ _urmnmHave = urmnm_cap_have(card, lane)
+    vbox:
+        xsize _urmnmRoom
+        spacing _urmnmS(3)
+        if _urmnmLines:
+            if lane.words:
+                add urmk_word(urmnm_esc_text(lane.words), style='urmk_text', size=_urmnmFont, color=_urmnmInk, xmaximum=_urmnmRoom, language='unicode', layout='greedy')
+            vbox:
+                spacing 0
+                for _urmnmLine index _urmnmLine[0][0] in _urmnmLines:
+                    use urmnm_chip_line(_urmnmLine, _urmnmRoom, _urmnmHeight, lane.faded, _urmnmSpace, effects=False)
+        else:
+            hbox:
+                spacing _urmnmSpace
+                if lane.words:
+                    add urmk_word(urmnm_esc_text(lane.words), style='urmk_text', size=_urmnmFont, color=_urmnmInk, yalign=0.5)
+                use urmnm_check_have(_urmnmHave, False, lane.faded)
+                use urmnm_chip(urmnm_cap_words(card, lane), 'loss', faded=lane.faded)
+
+screen urmnm_chip(words, tone, name=None, tip=None, faded=False, room=None):
     $ _urmnmS = urmk_px_cut
     $ _urmnmChipGround = urm_chip_bg(tone, faded=faded)
     $ _urmnmChipInk = urm_chip_ink(tone, faded=faded)
+    $ _urmnmWordRoom = max(1, room - 2 * _urmnmS(8)) if room is not None else None
     if name:
         button:
             style 'urmk_button'
@@ -423,7 +527,7 @@ screen urmnm_chip(words, tone, name=None, tip=None, faded=False):
                     style 'urmk_frame'
                     background _urmnmChipGround
                     padding (_urmnmS(8), _urmnmS(2))
-                    add urmk_word(urmnm_esc_text(words), style='urmk_text', size=urmnm_font_px(16, 13), color=_urmnmChipInk)
+                    add urmk_word(urmnm_esc_text(words), style='urmk_text', size=urmnm_font_px(16, 13), color=_urmnmChipInk, xmaximum=_urmnmWordRoom, language='unicode', layout='greedy')
                 add urmk_word(u'\u203a', style='urmk_text', size=urmnm_font_px(16, 13), color='#0000', hover_color=urmk_colour('ink'), xalign=1.0, xoffset=-_urmnmS(4), yalign=0.5)
     elif tip:
         button:
@@ -436,14 +540,14 @@ screen urmnm_chip(words, tone, name=None, tip=None, faded=False):
                 style 'urmk_frame'
                 background _urmnmChipGround
                 padding (_urmnmS(8), _urmnmS(2))
-                add urmk_word(urmnm_esc_text(words), style='urmk_text', size=urmnm_font_px(16, 13), color=_urmnmChipInk)
+                add urmk_word(urmnm_esc_text(words), style='urmk_text', size=urmnm_font_px(16, 13), color=_urmnmChipInk, xmaximum=_urmnmWordRoom, language='unicode', layout='greedy')
     else:
         frame:
             style 'urmk_frame'
             yalign .5
             background _urmnmChipGround
             padding (_urmnmS(8), _urmnmS(2))
-            add urmk_word(urmnm_esc_text(words), style='urmk_text', size=urmnm_font_px(16, 13), color=_urmnmChipInk)
+            add urmk_word(urmnm_esc_text(words), style='urmk_text', size=urmnm_font_px(16, 13), color=_urmnmChipInk, xmaximum=_urmnmWordRoom, language='unicode', layout='greedy')
 
 screen urmnm_versions(k, idx, opened):
     $ _urmnmS = urmk_px_cut

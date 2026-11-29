@@ -118,19 +118,24 @@ init 999 python:
         if _urm_setting("urmcQuickMenu"):
             out.append(("menu", u"\ue5d2", False, Function(urmq_open, "menu"), NullAction()))
         if _urm_setting("urmcQuickStory"):
-            out.append(("story_line", u"\ue922", False, Function(urmq_open, "story_line"), NullAction()))
+            out.append(("story_line", URMK_STORY_ICON, False, Function(urmq_open, "story_line"), NullAction()))
         if _urm_setting("urmcQuickSettings"):
             out.append(("settings", u"\ue8b8", False, Function(urmq_open, "settings"), NullAction()))
         return out
 
     def urmq_shown():
-        return urmq_on() and bool(urmq_buttons())
+        return urmq_on() and (urmq_coverage_on() or bool(urmq_buttons()))
 
     def urmq_height():
         return 2 * urmq_px("pad") + urmq_px("button")
 
-    def urmq_pill_offset(count):
-        width = 2 * urmq_px("pad") + count * urmq_px("button") + (count - 1) * urmq_px("space")
+    def urmq_pill_width(count, coverage_width=0):
+        gaps = count if coverage_width else count - 1
+        return (2 * urmq_px("pad") + count * urmq_px("button")
+                + gaps * urmq_px("space") + coverage_width)
+
+    def urmq_pill_offset(count, coverage_width=0):
+        width = urmq_pill_width(count, coverage_width)
         center = urmh_button_at()[0] + urmh_button_size()[0] // 2
         left = center - width // 2
         margin = urmk_px(URMH_GAP)
@@ -167,35 +172,47 @@ init 999 python:
             return ("Skip unseen text: on, in this game" if _preferences.skip_unseen
                     else "Skip unseen text: off, in this game")
         if name == "story_line":
-            return "Story line"
+            return URMK_STORY_WORDS
         if name == "menu":
             return "Menu"
         if name == "settings":
             return "MRM settings"
         return None
 
-    def urmq_tip_side():
-        """The tip stands beside the tray toward the free side: (xpos,
-        xanchor, xoffset) inside the tray's own box."""
-        x, _y = urmh_button_at()
-        w, _h = urmh_button_size()
+    def urmq_tip_place(words, count, coverage_width=0):
+        """Fit the tip beside the actual tray, or below/above if neither side has room."""
+        x, y = urmh_button_at()
+        w, h = urmh_button_size()
+        tray = urmq_pill_width(count, coverage_width)
+        start = x + w // 2 - tray // 2 + urmq_pill_offset(count, coverage_width)
         gap = urmq_px("tip")
-        if x + w / 2.0 > config.screen_width / 2.0:
-            return (0.0, 1.0, -gap)
-        return (1.0, 0.0, gap)
+        margin = urmk_px(URMH_GAP)
+        padding = 2 * urmk_px(12)
+        need = urmk_text_width(words, "urmk_s")
+        left = start - gap - margin - padding
+        right = config.screen_width - start - tray - gap - margin - padding
+        room = max(left, right)
+        if room >= min(need, urmk_px(160)):
+            at = (0.0, 1.0, -gap) if left >= right else (1.0, 0.0, gap)
+            return at + (0.5, 0.5, 0, min(room, need))
+        # A tray that nearly fills the screen leaves nowhere beside it.
+        # Use the same bubble on the side away from the MRM button.
+        width = min(need, config.screen_width - 2 * margin - padding)
+        left = max(margin, min(start + (tray - width - padding) // 2,
+                               config.screen_width - margin - width - padding))
+        below = y + h // 2 <= config.screen_height // 2
+        return (0.0, 0.0, left - start, 1.0 if below else 0.0,
+                0.0 if below else 1.0, gap if below else -gap, max(1, width))
 
     # ---- the URM+ menu, the part under the button and the settings page
     # (the registry, 01_urm_door)
 
     def urmq_flip():
-        """The menu's switch: the value in effect flips, for all games (this
-        game's own value, if it kept one, goes)."""
-        value = not urmq_on()
-        _urm_setting_set("urmcQuick", None)
-        _urm_setting_set("urmcQuick", value, True)
+        """Flip the effective visibility for this game."""
+        _urm_setting_set("urmcQuick", not urmq_on(), False)
 
     _urm_under_add("quick", "urmq_tray", urmq_shown, urmq_height)
-    _urm_section_add("quick", "Quick access", u"", order=15)
+    _urm_section_add("quick", "Quick access", u"", order=15, scroll=True)
     _urm_entry_add("quick", "Quick access", u"", urmq_flip, on=urmq_on, group=2, order=5)
     _urm_row_add("quick_tray", "quick", "Quick access buttons",
                  "Show your selected buttons under the MRM button.",
@@ -209,7 +226,7 @@ init 999 python:
     _urm_row_add("quick_unseen", "quick", "Skip unseen text",
                  "Turns skipping text you have never read on or off, in this game.",
                  (("Shown", True), ("Hidden", False)), setting="urmcQuickUnseen", order=40)
-    _urm_row_add("quick_story", "quick", "Story line",
+    _urm_row_add("quick_story", "quick", URMK_STORY_WORDS,
                  "Opens Story line from the quick access tray.",
                  (("Shown", True), ("Hidden", False)), setting="urmcQuickStory", order=50)
     _urm_row_add("quick_menu", "quick", "Menu",

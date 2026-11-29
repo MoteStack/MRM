@@ -79,7 +79,7 @@ screen urmk_edged(tone, dashed=False, width=None):
 # 'big' or 'small'; icon: a glyph of the icon font before the words, or
 # alone when words is empty (then the button is square). Takes the mouse,
 # the keyboard and a controller alike: pointed at and focused look the same.
-screen urmk_button(words, action, kind='plain', size='big', icon=None, hovered=None, unhovered=None):
+screen urmk_button(words, action, kind='plain', size='big', icon=None, hovered=None, unhovered=None, hint=None):
     $ _urmkH, _urmkP, _urmkT = URMK_BUTTON_SIZE[size]
     $ _urmkI, _urmkJ = URMK_BUTTON_INK[kind]
     button:
@@ -93,6 +93,9 @@ screen urmk_button(words, action, kind='plain', size='big', icon=None, hovered=N
             hovered hovered
         if unhovered is not None:
             unhovered unhovered
+        if hint is not None:
+            tooltip urmk_tip_words(hint)
+            alt urmk_tip_words(hint)
         action action
         hbox:
             align (0.5, 0.5)
@@ -119,17 +122,18 @@ screen urmk_switch(on):
 # A row of choices, one of them picked. items: (words, action, picked) in
 # the order shown. held: the pick is not the one in effect (this game keeps
 # its own value), so it is drawn quiet.
-screen urmk_choices(items, held=False):
+screen urmk_choices(items, held=False, enabled=True):
     $ _urmkH, _urmkI, _urmkC, _urmkP = URMK_CHOICES
     frame:
         style 'urmk_frame'
-        background urmk_pill(urmk_colour('plain-bg'), urmk_px(_urmkH) // 2)
+        background urmk_pill(urmk_colour('plain-bg' if enabled else 'line'), urmk_px(_urmkH) // 2)
         ysize urmk_px(_urmkH)
         padding (urmk_px(_urmkI), urmk_px(_urmkI))
         hbox:
             spacing urmk_px(_urmkI)
             for _urmkItem index _urmkItem[0] in items:
                 $ _urmkW, _urmkA, _urmkS = _urmkItem
+                $ _urmkS = _urmkS and enabled
                 button:
                     style 'urmk_button'
                     ysize urmk_px(_urmkC)
@@ -143,7 +147,7 @@ screen urmk_choices(items, held=False):
 # says now: a key (key_words), a count (a chip), a switch (on: True or
 # False) or, for a row that opens a further page, an arrow (more). unfold:
 # the row folds rows out under it (urmk_menu_item), True while they show.
-screen urmk_menu_row(words, icon, action, on=None, count=None, key_words=None, more=False, unfold=None):
+screen urmk_menu_row(words, icon, action, on=None, count=None, key_words=None, more=False, unfold=None, hint=None):
     $ _urmkH, _urmkP, _urmkR = URMK_ROW
     button:
         style 'urmk_button'
@@ -151,6 +155,9 @@ screen urmk_menu_row(words, icon, action, on=None, count=None, key_words=None, m
         xfill True
         ysize urmk_px(_urmkH)
         xpadding urmk_px(_urmkP)
+        if hint is not None:
+            tooltip urmk_tip_words(hint)
+            alt urmk_tip_words(hint)
         action action
         fixed:
             xfill True

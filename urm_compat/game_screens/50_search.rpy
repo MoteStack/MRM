@@ -23,7 +23,7 @@ screen urmcp_pill(words, pill, count=None):
 
 # A wide button of the kit's grounds: the full page's menu and its DO list.
 # on False: drawn greyed, nothing happens (it waits for the shared layer).
-screen urmcp_wide(words, action, kind='plain', on=True):
+screen urmcp_wide(words, action, kind='plain', on=True, icon=None):
     button:
         style 'urmk_button'
         background urmk_back(kind).image
@@ -33,7 +33,18 @@ screen urmcp_wide(words, action, kind='plain', on=True):
         xpadding urmk_px(24)
         action (action if on else None)
         insensitive_background urmk_back('plain').image
-        add urmk_word(words, style='urmk_m', color=urmk_colour(('on-accent' if kind == 'main' else 'ink') if on else 'disabled'), yalign=0.5)
+        if icon:
+            tooltip urmk_tip_words(words)
+            alt urmk_tip_words(words)
+        $ _urmcpInk = urmk_colour(('on-accent' if kind == 'main' else 'ink') if on else 'disabled')
+        if icon:
+            hbox:
+                yalign 0.5
+                spacing urmk_px(8)
+                add urmk_word(icon, style='urmk_icon', color=_urmcpInk, yalign=0.5)
+                add urmk_word(words, style='urmk_m', color=_urmcpInk, yalign=0.5)
+        else:
+            add urmk_word(words, style='urmk_m', color=_urmcpInk, yalign=0.5)
 
 # A button with its key beside its words: Set to 500 [Enter], Cancel [Esc].
 screen urmcp_keyed(words, key, action, kind='plain'):
@@ -71,7 +82,8 @@ screen urmcp_expand():
             hover_background urmk_back('main', hover=True).image
             xysize (urmk_px(48), urmk_px(48))
             action Function(urmcp_full)
-            tooltip u'Open full page'
+            tooltip u'Open Menu'
+            alt u'Open Menu'
             add urmk_word(u'\uf1ce', style='urmk_icon', color=urmk_colour('on-accent'), align=(0.5, 0.5))
 
 # A yes/no value: one click flips it.
@@ -424,6 +436,7 @@ screen urmcp_sheet():
     modal True
     zorder 1050
     key 'K_ESCAPE' action Function(urmcp_close)
+    key 'mouseup_3' action Function(urmcp_close)
     key 'alt_K_f' action Function(urmcp_toggle)
     # its catalog or overflow search runs silently via _URMKWorkerPump (0 ms screen eval)
     if urmcp_pumping():
@@ -810,6 +823,7 @@ screen urmcp_page():
     modal True
     zorder 1050
     key 'K_ESCAPE' action Function(urmcp_close)
+    key 'mouseup_3' action Function(urmcp_close)
     key 'alt_K_f' action Function(urmcp_toggle)
     # its catalog or overflow search runs silently via _URMKWorkerPump (0 ms screen eval)
     if urmcp_pumping():
@@ -855,7 +869,7 @@ screen urmcp_page():
                         use urmcp_wide(u'Find', Function(urmcp_tab, 'find'), 'plain' if urmcp_state_tab() == 'find' else 'quiet')
                         use urmcp_wide(u'Remembered', Function(urmcp_tab, 'remembered'), 'plain' if urmcp_state_tab() == 'remembered' else 'quiet')
                         use urmcp_wide(u'Changes', Function(urmcp_tab, 'changes'), 'plain' if urmcp_state_tab() == 'changes' else 'quiet')
-                        use urmcp_wide(u'Scenes & goals', Function(urmcp_open_map), 'quiet', urmcp_can_map())
+                        use urmcp_wide(URMK_STORY_WORDS, Function(urmcp_open_map), 'quiet', urmcp_can_map(), icon=URMK_STORY_ICON)
                         use urmcp_wide(u'Flags', Function(urmcp_go, 'flags'), 'quiet', urmcp_can_open('flags'))
                         use urmcp_wide(u'Alerts & Mutes', Function(urmcp_tab, 'alerts'), 'plain' if _urmcpNoticePage else 'quiet')
                     vbox:

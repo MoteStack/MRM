@@ -64,7 +64,7 @@ init 999 python:
 
     _urm_section_add("skipping", "Skipping", u"\ue01f", order=10)
     _urm_section_add("story", "Story help", u"\uf184", order=20)
-    _urm_section_add("game", "Game", u"\uea28", order=30)
+    _urm_section_add("game", "Game", u"\uea28", order=30, scroll=True)
     _urm_section_add("look", "Look", u"\ue262", order=40)
 
     _urm_entry_add("settings", "Settings", u"\ue8b8", lambda: urmh_settings(), more=True,
@@ -328,7 +328,8 @@ init 999 python:
     def urmh_line(view, all_games):
         """The choices of one line of a row: (words, action, picked)."""
         have = view.shared if all_games else view.game
-        return [(words, Function(_urm_row_pick, view.name, value, all_games), have == value)
+        enabled = view.shared_enabled if all_games else view.enabled
+        return [(words, Function(_urm_row_pick, view.name, value, all_games) if enabled else None, have == value)
                 for words, value in view.options]
 
     def urmh_percent_adjustment(name, value, all_games):

@@ -526,7 +526,7 @@ init 999 python:
             print("MRM: %s %s left out (%s)" % (what, name, error))
 
     def _urm_entry_add(name, words, icon, action, on=None, count=None, shown=None,
-                       items=None, key=None, key_words=None, more=False, group=1, order=50):
+                       items=None, key=None, key_words=None, more=False, group=1, order=50, hint=None):
         """An entry in the URM+ menu, named `name` (unique).
         words: what it says; icon: a glyph of the kit's icon font.
         action(): what picking it does; for a switch, it flips it. None
@@ -540,12 +540,14 @@ init 999 python:
         key: a key that does the same from anywhere ('alt_K_g'), and
         key_words how the menu writes it ('Alt+G').
         more: it opens a further page (the menu marks it so).
+        hint: optional tooltip and accessible label for the row.
         group: the menu draws its entries in groups with a line between:
         1 what opens a display, 2 quick switches and steps, 9 the settings.
         order: its place inside its group."""
         _urm_offers().entries[name] = _URMOffer(
             name=name, words=words, icon=icon, action=action, on=on, count=count,
-            shown=shown, items=items, key=key, key_words=key_words, more=more, group=group, order=order)
+            shown=shown, items=items, key=key, key_words=key_words, more=more, group=group, order=order,
+            hint=hint)
 
     def _urm_entries():
         """The entries to show now, in their order, each with what it says
@@ -566,7 +568,8 @@ init 999 python:
                 _urm_offer_failed("menu entry", e.name, error)
                 continue
             out.append(_URMOffer(name=e.name, words=e.words, icon=e.icon, on=on, count=count,
-                                 items=items, key_words=e.key_words, more=e.more, group=e.group))
+                                 items=items, key_words=e.key_words, more=e.more, group=e.group,
+                                 hint=getattr(e, "hint", None)))
         return out
 
     def _urm_control_exceptions():
@@ -698,21 +701,32 @@ init 999 python:
                 _urm_offer_failed("part under the button", u.name, error)
         return out
 
-    def _urm_player_text_add(fn):
-        _urm_offers().player_text = fn
+    def _urm_player_text_add(fn, revision):
+        offers = _urm_offers()
+        offers.player_text = fn
+        offers.player_text_revision = revision
+
+    def _urm_player_text_revision():
+        revision = getattr(_urm_offers(), "player_text_revision", None)
+        return revision() if revision is not None else 0
 
     def _urm_player_text(text):
         fn = getattr(_urm_offers(), "player_text", None)
         return fn(text) if fn is not None else text
 
-    def _urm_section_add(name, words, icon, order=50, screen=None, on_open=None, badge=None):
+    def _urm_section_add(name, words, icon, order=50, screen=None, on_open=None, badge=None, scroll=False):
         """A section of Settings, with registered rows or its own content."""
         _urm_offers().sections[name] = _URMOffer(name=name, words=words, icon=icon,
-                                               order=order, screen=screen, on_open=on_open, badge=badge)
+                                               order=order, screen=screen, on_open=on_open, badge=badge,
+                                               scroll=scroll)
 
     def _urm_section_screen(name):
         section = _urm_offers().sections.get(name)
         return section.screen if section is not None else None
+
+    def _urm_section_scroll(name):
+        section = _urm_offers().sections.get(name)
+        return section is not None and section.scroll
 
     def _urm_section_badge(name):
         section = _urm_offers().sections.get(name)
@@ -735,7 +749,7 @@ init 999 python:
                       key=lambda s: (s.order, s.name))
 
     def _urm_row_add(name, section, words, about, options, setting=None, get=None, put=None,
-                     order=50, percent=False):
+                     order=50, percent=False, parent=None, unavailable=None):
         """A row of the URM+ settings page, named `name` (unique), in
         `section`. words: its title; about: one plain sentence under it.
         options: a tuple of (words, value) in the order shown, or a
@@ -744,15 +758,20 @@ init 999 python:
         shows its two levels, this game (which can be cleared) and all
         games. Or get() and put(value): a value the engine keeps for this
         game alone; the row shows only this game. percent: use a 0-100
-        slider in place of the choices."""
+        slider in place of the choices. parent is the setting that enables
+        a child row, separately at each scope."""
         _urm_offers().rows[name] = _URMOffer(
             name=name, section=section, words=words, about=about, options=options,
-            setting=setting, get=get, put=put, order=order, percent=percent)
+            setting=setting, get=get, put=put, order=order, percent=percent,
+            parent=parent, unavailable=unavailable)
 
     def _urm_rows(section):
         """The rows of a section, in their order."""
         return sorted((r for r in _urm_offers().rows.values() if r.section == section),
                       key=lambda r: (r.order, r.name))
+
+    def _urm_row_enabled(row, all_games=False):
+        return row.parent is None or bool(_urm_setting_at(row.parent, True if all_games else None))
 
     def _urm_row_view(name):
         """What a row shows now, or None when it cannot be worked out:
@@ -770,12 +789,13 @@ init 999 python:
             if r.setting is None:
                 game = r.get()
                 return _URMOffer(name=name, options=options, percent=r.percent, game_only=True, game=game,
-                                 shared=None, value=game, own=True)
+                                 shared=None, value=game, own=True, enabled=True, shared_enabled=False)
             game = _urm_setting_at(r.setting, False)
             shared = _urm_setting_at(r.setting, True)
             return _URMOffer(name=name, options=options, percent=r.percent, game_only=False, game=game,
                              shared=shared, value=game if game is not None else shared,
-                             own=game is not None)
+                             own=game is not None, enabled=_urm_row_enabled(r),
+                             shared_enabled=_urm_row_enabled(r, True))
         except Exception as error:
             _urm_offer_failed("settings row", name, error)
             return None
@@ -784,6 +804,8 @@ init 999 python:
         """The player picked `value` on a row: at all games' level, or this
         game's. A game-only row has this game alone."""
         r = _urm_offers().rows[name]
+        if not _urm_row_enabled(r, all_games):
+            return
         if r.setting is None:
             r.put(value)
             renpy.restart_interaction()
@@ -794,5 +816,5 @@ init 999 python:
         """This game keeps no value of its own for the row any more: all
         games' counts again."""
         r = _urm_offers().rows[name]
-        if r.setting is not None:
+        if r.setting is not None and _urm_row_enabled(r):
             _urm_setting_set(r.setting, None)

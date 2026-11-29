@@ -2,7 +2,7 @@
 Release gate: install the standalone BAT on clean copies of the six props,
 then check the loaded source, saves, features and input in the native engines.
 
-    python check_installer.py <URM_fix.bat> <scratch folder> <prop folder>...
+    python check_installer.py <MRM_Install.bat> <scratch folder> <prop folder>...
 
 Probes are compiled through the installer's native compiler, including on the
 protected engine. All saves and settings stay under the gate's scratch folder.
@@ -564,8 +564,10 @@ PROBE = u'''init 1999 python:
         _hk = (store.urm_corner_view, store.urm_branch_view)
         try:
             store.urm_branch_view = lambda: ("warn", u"urmprobe chip", 0, "in", True)
-            store.urm_corner_view = lambda: [("choices", u"Choices", False,
-                [(("num", u"1"), True, u"urmprobe card", True, None, [(0, None, [(u"you have 1, needs 2", "warn")], None)], True, True)], [])]
+            store.urm_corner_view = lambda: [_URMNLayout("choices",
+                ((u"urmprobe card", (0, 0), None, False,
+                 (("rule", ((_urmn_token("rule", u"you have 1, needs 2")),)),),
+                 None, 0),), None).pack()]
             # the chip's words atop the URM+ button's menu, in play
             renpy.game.contexts.append(renpy.execution.Context(True, renpy.game.context()))
             try:
@@ -577,7 +579,7 @@ PROBE = u'''init 1999 python:
             _ct, _ck = _urm_tree("urm_corner", _urmcAt=("choices", 0))
             store.urm_corner_view = lambda: []
             _et, _ek = _urm_tree("urm_corner")
-            _hh = (u"urmprobe chip" in _bt, u"urmprobe card" in _ct, u"Take" in _ct,
+            _hh = (u"urmprobe chip" in _bt, u"urmprobe card" in _ct, u"Take" not in _ct,
                    u"you have 1, needs 2" in _ct, "alt_K_g" not in _ek, u"Take" not in _et)
             _l.append("corner_cards_draw=%r" % (_hh == (True,) * 6 or _hh,))
         finally:
@@ -1528,7 +1530,7 @@ print("probe built")
 #     part as high as the room under its header (no bar of the game's own
 #     takes it), and closes;
 #   - standing there and at the line before its check (prop_tl): both
-#     corner cards draw with their words, Take and the route-map button;
+#     corner cards draw with their words, Take and the Story line button;
 #     Take on the way is remembered; the URM+ button draws with what the
 #     branch chip says; an alert on the
 #     checked flag shows its banner, which draws with the flag's name;
@@ -1887,6 +1889,7 @@ ABSENT_PROBE = u'''init 1999 python:
             # asked for; the label must exist and the console be there and started.
             _cons = getattr(store, "_console", None)
             _cons_real = renpy.call_in_new_context
+            game_settings = getattr(_urm_persistent(), "_urm_settings", None)
             _cons_calls = []
             if _cons is not None:
                 renpy.call_in_new_context = lambda label, *a, **k: _cons_calls.append(label)
@@ -1900,6 +1903,8 @@ ABSENT_PROBE = u'''init 1999 python:
                                     if s.strip().startswith(("MRM:", "URM+:")) and "failed" in s)
             finally:
                 renpy.call_in_new_context = _cons_real
+                # This prop can also load persistent data from game/saves on the next boot.
+                _urm_persistent()._urm_settings = game_settings
             if _cons is not None:
                 if "console" not in entries:
                     problems.append("no console entry on an engine that has a console")
@@ -1995,10 +2000,10 @@ ABSENT_PROBE = u'''init 1999 python:
                 if "choices" not in kinds:
                     problems.append("no choices card at a menu: %r" % (kinds,))
                 words = drawn("urm_corner", _urmi_layer, {"_urmcAt": ("choices", 0)})
-                if u"Take" not in words:
-                    problems.append("the choices card has no Take: %r" % (words[:12],))
-                if u"\\uf184" not in words:
-                    problems.append("the choices card has no route-map button")
+                if u"Take" in words:
+                    problems.append("the choices card offers Take without a rendered native button: %r" % (words[:12],))
+                if u"Story" not in words:
+                    problems.append("the choices card has no Story button")
                 tl = renpy.game.script.lookup("prop_tl").block
                 ways = []
                 for n in [n for n in _urmi_all_stmts() if "prop_script" in n.filename][:600]:
@@ -2010,7 +2015,7 @@ ABSENT_PROBE = u'''init 1999 python:
                 if not ways:
                     problems.append("no path card before any check of the story")
                 words = drawn("urm_corner", _urmi_layer, {"_urmcAt": ("paths", 0)})
-                if u"Take" not in words or u"\\uf184" not in words:
+                if u"Take" not in words or u"Story" not in words:
                     problems.append("the path card: %r" % (words[:12],))
                 urm_corner_take("paths", 0)
                 pending = list(_urm_take_state().pending)
@@ -2027,8 +2032,11 @@ ABSENT_PROBE = u'''init 1999 python:
                 index = _URMIndex()
                 index.build(_urmi_all_stmts(), 0, None)
                 _URMMemory.index = index
+                # This headless probe jumps directly to the check, past the
+                # prop's normal start and its default store initialization.
+                store.prop_flag = False
                 urmal_toggle("prop_flag")
-                _urmal_check([n for n in tl if isinstance(n, renpy.ast.If)][0])
+                [n for n in tl if isinstance(n, renpy.ast.If)][0].execute()
                 if ("urmal_alert", _urmi_layer) not in ours_shown():
                     problems.append("no alert banner on our layer")
                 else:
@@ -2189,7 +2197,8 @@ ABSENT_LINES = (
 SAVE_LINES = {
     "native": ("save_directory_isolated", "plain_game", "ordinary_save_written", "legacy_save_written"),
     "standalone": ("save_directory_isolated", "standalone_game", "standalone_save_written",
-                   "ordinary_save_loaded", "standalone_save_loaded", "legacy_scopes_loaded_and_drawn",
+                   "ordinary_save_loaded", "standalone_save_loaded", "menu_and_alert_rolled_back",
+                   "legacy_scopes_loaded_and_drawn",
                    "legacy_scopes_resaved_and_reloaded"),
 }
 
@@ -2671,7 +2680,7 @@ def installer_scenarios(bat, copy, tool):
         for field in (b"ADDON_B64", b"SCREENS_B64"):
             bad_dir = os.path.join(tool, field.decode("ascii"))
             os.makedirs(bad_dir)
-            broken = os.path.join(bad_dir, "URM_fix.bat")
+            broken = os.path.join(bad_dir, os.path.basename(bat))
             import base64
             invalid = base64.b64encode(b"screen invalid(")
             with open(bat, "rb") as recipe:
@@ -2696,7 +2705,7 @@ def installer_scenarios(bat, copy, tool):
     odd = copy + ODD_NAME
     rename_when_free(copy, odd)
     try:
-        copy_bat = os.path.join(odd, "URM_fix.bat")
+        copy_bat = os.path.join(odd, os.path.basename(bat))
         shutil.copy2(bat, copy_bat)
         output = double_click(copy_bat)
         if ("Done." not in output or bad_lines(output)

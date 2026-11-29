@@ -3,7 +3,7 @@ rem URMPLUS_VERSION=@@URMPLUS_VERSION@@
 setlocal disabledelayedexpansion enableextensions
 
 rem ==========================================================================
-rem  URM_fix.bat - installs Multiversal Ren'Py Mod (MRM) into Ren'Py games.
+rem  MRM_Install.bat - installs Multiversal Ren'Py Mod (MRM) into Ren'Py games.
 rem
 rem  Put this file in the game folder, next to the game's .exe, and
 rem  double-click it. A menu will walk you through the rest.
@@ -46,7 +46,7 @@ if not defined PY (
     echo   Could not find the game's bundled Python under
     echo   "%GAME%\lib".
     echo.
-    echo   Is this the folder with the game's .exe in it? URM_fix needs the
+    echo   Is this the folder with the game's .exe in it? The installer needs the
     echo   game's own copy of Python to install MRM.
     goto :finish
 )

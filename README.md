@@ -34,8 +34,10 @@ Windows. Story and scene tools depend on what MRM can read in each game.
 In MRM, open **Settings → Updates**. If a newer release is offered,
 save before choosing **Close & install**. To update manually, download the
 current BAT and run **Install MRM** again with the game closed.
-If you installed the earlier 1.0.0 build, run this installer once manually
-to switch to this release channel. The version displayed in-game is still 1.0.0.
+The Updates screen shows the highlights for the installed version. See the
+[release notes](https://github.com/MoteStack/MRM/releases/latest) for the full changelog.
+If you installed a 1.0.0 build from the earlier update channel, run the
+MoteStack installer once manually to switch channels.
 
 If you used original URM in this game, keep your saves. Move any existing
 `game/0x52_URM.rpa` and extracted `game/0x52-URM` folder outside `game/`

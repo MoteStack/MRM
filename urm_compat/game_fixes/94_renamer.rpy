@@ -440,7 +440,7 @@ init 999 python:
         return result
 
     renpy.display.screen.ScreenDisplayable.update = _urmrn_update
-    _urm_player_text_add(_urmrn_match)
+    _urm_player_text_add(_urmrn_match, lambda: urmrn_state().revision)
     _urm_setting_watch(_URMRN_SETTING, _urmrn_refresh)
     config.interact_callbacks.append(_urmrn_sync)
     config.start_callbacks.append(_urmrn_refresh)

@@ -40,7 +40,7 @@ screen urmh_button_in_game():
                                 use urmk_divider()
                             $ _urmhP = _urmhE.group
                             $ _urmhF = (_urmhE.name in _urmhS.folded) if _urmhE.items is not None else None
-                            use urmk_menu_row(_urmhE.words, _urmhE.icon, Function(urmh_pick, _urmhE.name), on=_urmhE.on, count=_urmhE.count, key_words=_urmhE.key_words, more=_urmhE.more, unfold=_urmhF)
+                            use urmk_menu_row(_urmhE.words, _urmhE.icon, Function(urmh_pick, _urmhE.name), on=_urmhE.on, count=_urmhE.count, key_words=_urmhE.key_words, more=_urmhE.more, unfold=_urmhF, hint=getattr(_urmhE, 'hint', None))
                             if _urmhF:
                                 for _urmhW, _urmhT, _urmhA in _urmhE.items:
                                     use urmk_menu_item(_urmhW, _urmhT, Function(urmh_step, _urmhA))
@@ -198,37 +198,68 @@ screen urmh_settings_body(section, width, custom=None):
                 use urmk_tab(_urmhC.words, _urmhC.icon, Function(urmh_settings, _urmhC.name), _urmhC.name == section)
         if custom:
             use expression custom pass (width=width)
-        else:
-            vbox:
+        elif _urm_section_scroll(section):
+            viewport:
+                id ('urmh_rows_' + section)
                 xsize urmk_px(width)
-                $ _urmhRows = urmh_rows(section)
-                $ _urmhCol = urmh_column(_urmhRows)
-                $ _urmhI = 0
-                for _urmhRow index _urmhRow[0].name in _urmhRows:
-                    $ _urmhR, _urmhV, _urmhWide = _urmhRow
-                    if _urmhI:
-                        use urmk_divider(0, 0)
-                    $ _urmhI += 1
-                    frame:
-                        style 'urmk_frame'
-                        xfill True
-                        ypadding urmk_px(16)
-                        if _urmhWide:
-                            vbox:
-                                spacing urmk_px(16)
-                                use urmh_row_words(_urmhR)
-                                use urmh_row_lines(_urmhV)
-                        else:
-                            side 'c r':
-                                xfill True
-                                spacing urmk_px(32)
-                                use urmh_row_words(_urmhR)
-                                use urmh_row_lines(_urmhV, _urmhCol)
+                yfill False
+                ymaximum max(1, config.screen_height - urmk_px(264))
+                # Side-by-side rows need the child's full natural height for the native scroll range.
+                child_size (None, config.screen_height * (1 + len(_urm_rows(section))))
+                mousewheel True
+                draggable True
+                use urmh_settings_rows(section, width)
+        else:
+            use urmh_settings_rows(section, width)
 
-screen urmh_row_words(row):
+screen urmh_settings_rows(section, width):
     vbox:
-        add urmk_word(row.words, style='urmk_m_medium', color=urmk_colour('ink'))
-        add urmk_word(row.about, style='urmk_s', color=urmk_colour('ink-muted'))
+        xsize urmk_px(width)
+        $ _urmhRows = urmh_rows(section)
+        $ _urmhCol = urmh_column(_urmhRows)
+        $ _urmhI = 0
+        for _urmhRow index _urmhRow[0].name in _urmhRows:
+            $ _urmhR, _urmhV, _urmhWide = _urmhRow
+            if _urmhI and not _urmhR.parent:
+                use urmk_divider(0, 0)
+            $ _urmhI += 1
+            frame:
+                style 'urmk_frame'
+                xfill True
+                ypadding urmk_px(16)
+                if _urmhWide:
+                    vbox:
+                        spacing urmk_px(16)
+                        use urmh_row_words(_urmhR, _urmhV)
+                        use urmh_row_lines(_urmhV)
+                else:
+                    side 'c r':
+                        xfill True
+                        spacing urmk_px(32)
+                        use urmh_row_words(_urmhR, _urmhV)
+                        use urmh_row_lines(_urmhV, _urmhCol)
+
+screen urmh_row_words(row, view):
+    hbox:
+        spacing urmk_px(7)
+        if row.parent:
+            $ _urmhStroke = max(1, urmk_px(1))
+            $ _urmhElbow = urmk_px(24)
+            fixed:
+                xysize (_urmhElbow, _urmhElbow)
+                frame:
+                    style 'urmk_frame'
+                    background Solid(urmk_colour('divider'))
+                    xysize (_urmhStroke, _urmhElbow)
+                    xalign 0.6
+                frame:
+                    style 'urmk_frame'
+                    background Solid(urmk_colour('divider'))
+                    xysize (urmk_px(10), _urmhStroke)
+                    align (1.0, 1.0)
+        vbox:
+            add urmk_word(row.words, style='urmk_m_medium', color=urmk_colour('ink' if view.enabled else 'ink-muted'))
+            add urmk_word(row.about if view.enabled or not row.unavailable else row.unavailable, style='urmk_s', color=urmk_colour('ink-muted'))
 
 # width: the column the lines of a section's rows share, so that their
 # labels and choices line up from row to row.
@@ -242,9 +273,11 @@ screen urmh_row_lines(view, width=None):
             add urmk_word('This game', style='urmk_s', color=urmk_colour('ink-muted'), xsize=urmk_px(URMH_LABEL), yalign=0.5)
             if view.percent:
                 use urmh_percent(view, view.value, False)
-            else:
+            elif view.enabled:
                 use urmk_choices(urmh_line(view, False))
-            if view.own and not view.game_only:
+            else:
+                use urmk_choices(urmh_line(view, False), enabled=False)
+            if view.own and not view.game_only and view.enabled:
                 use urmk_button('Clear', Function(_urm_row_clear, view.name), 'quiet', 'small')
         if not view.game_only:
             hbox:
@@ -252,8 +285,10 @@ screen urmh_row_lines(view, width=None):
                 add urmk_word('All games', style='urmk_s', color=urmk_colour('ink-muted'), xsize=urmk_px(URMH_LABEL), yalign=0.5)
                 if view.percent:
                     use urmh_percent(view, view.shared, True)
-                else:
+                elif view.shared_enabled:
                     use urmk_choices(urmh_line(view, True), held=view.own)
+                else:
+                    use urmk_choices(urmh_line(view, True), enabled=False)
 
 screen urmh_percent(view, value, all_games):
     $ _urmhHeld = all_games and view.own

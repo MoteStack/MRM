@@ -1,5 +1,5 @@
 """
-Builds the single-file URM_fix.bat out of header.bat and payload.py.
+Builds the single-file MRM_Install.bat out of header.bat and payload.py.
 
     python build.py [output path]
 
@@ -27,7 +27,7 @@ def encoded(path):
 
 def main(argv):
     output = argv[1] if len(argv) > 1 else os.path.join(
-        TOOLKIT, "..", "dist", "URM_fix.bat")
+        TOOLKIT, "..", "dist", "MRM_Install.bat")
     output = os.path.abspath(output)
 
     try:
