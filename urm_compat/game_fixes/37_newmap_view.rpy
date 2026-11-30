@@ -1054,6 +1054,11 @@ init 999 python:
     def urmnm_story_open():
         if not urmnm_story_ready():
             return
+        _urm_work_cancel("story line")
+        if _urmnm_canvas_open():
+            renpy.show_screen("urmnm_story", _layer=_urmi_layer)
+            renpy.restart_interaction()
+            return
         st = _urmnm_view_st()
         st.tip = None
         st.stretch_done = _urmnm_stretch_is_done()
@@ -1067,6 +1072,7 @@ init 999 python:
         if renpy.get_screen("urmnm_story", layer=_urmi_layer) is not None:
             renpy.hide_screen("urmnm_story", layer=_urmi_layer)
         _urm_work_cancel("story line")
+        _urmnm_canvas_close()
         st = _urmnm_view_st()
         st.cards = None
         st.later = ()

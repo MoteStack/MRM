@@ -1838,12 +1838,14 @@ ABSENT_PROBE = u'''init 1999 python:
                     story = renpy.get_screen("urmnm_story", layer=_urmi_layer)
                     require(story is not None, "Story line did not open")
                     for frame in range(800):
-                        if urmnm_card_count():
+                        if _urm_work_state("story line") not in ("waiting", "running"):
                             break
                         _urm_work_tick()
-                    require(urmnm_card_count(), "Story line did not read the choice")
                     words = drawn("urmnm_story", _urmi_layer, story.scope)
                     require(u"Story line" in words, ("story draw", words))
+                    captions = [caption for caption, _condition, block in menu.items if block and caption]
+                    require(captions and all(caption in words for caption in captions),
+                            ("Story line did not draw the authored choices", captions, words))
                     require(map_answer() == before, "opening Story line changed the old map's answer")
                 finally:
                     urmnm_story_close()

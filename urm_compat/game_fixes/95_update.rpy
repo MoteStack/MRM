@@ -2,8 +2,10 @@ init 999 python:
 
     # The build copies this version to the first lines of MRM_Install.bat.
     # Keep this in sync with the stable release tag.
-    URMU_VERSION = "1.1.0"
+    URMU_VERSION = "1.1.5"
     _URMU_NOTES = {
+        "1.1.5": ("v1.1.5", "Story line shows the route you took, where paths split and rejoin, "
+                   "and previews of where choices can lead."),
         "1.1.0": ("v1.1.0", "New Choices and Check ahead cards, dialogue coverage in Quick access, "
                    "and clearer Story line checks, navigation, and alerts."),
     }

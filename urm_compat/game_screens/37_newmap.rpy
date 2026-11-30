@@ -11,8 +11,15 @@
 screen urmnm_story():
     modal True
     zorder 300
-
     default _urmnmOpen = ()
+    if urmnm_canvas_view() is not None:
+        add urmnm_canvas_view()
+        for _urmnmRouteKey index _urmnmRouteKey in URMK_SCROLL_KEYS:
+            key _urmnmRouteKey action NullAction()
+    else:
+        use urmnm_story_legacy(_urmnmOpen)
+
+screen urmnm_story_legacy(_urmnmOpen):
 
     python:
         _urmnmMode = urmnm_story_mode()
