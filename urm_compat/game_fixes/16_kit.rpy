@@ -1,41 +1,16 @@
-# ---------------------------------------------------------------------------
-# The screen kit: soft grey frost
-# ---------------------------------------------------------------------------
+# Active MRM appearance profile: soft grey frost.
+# Edit this file to restyle MRM, then rebuild the installer. Renderers keep
+# scene placement, wrapping, scrolling and interaction. Most kit dimensions
+# are at 1080 lines; Choices, Check ahead and Story line use 800 x 600.
+# Colours can include alpha. Text roles and palettes that appear on different
+# grounds have their own entries so each can keep its contrast.
 #
-# Every colour, size and gap of our screens is written here, once. A screen
-# draws with the kit's parts (game_screens/16_kit.rpy): a window (a banner
-# is a window with a tone on its top edge), a card, a chip, three buttons,
-# a switch, a row of choices, a menu row and a line between rows, a part the
-# player drags (and where it was dropped, kept in a setting of ours), four
-# text sizes and the gaps of an 8 px grid. The user's soft grey frost
-# has a translucent grey background, a pale edge and a soft shadow. The
-# 9-slice paints the window alone, keeping text, chips and controls sharp.
-# The wider palette keeps tone colours on opaque fills and distinct states.
-# Our own colours, the same
-# under every URM theme: nothing here reads URM's theme. Roboto and the
-# icon fonts are ours (urm_compat/fonts, shipped in our archive; Roboto
-# under the OFL, Google's Material Icons under Apache 2.0, the same files URM
-# ships).
-#
-# The Flags dialog keeps its control metrics and uses the same glass.
-# The legacy palette and urmk_px_cut keep the gallery button and older
-# model helpers compatible. The new palette styles URM+ surfaces only.
-#
-# Sizes are given as on a 1080-line screen and scaled to the game's
-# (urmk_px). Text sizes follow one more value, urmk_look.text (1.0): a text
-# size setting is that value and urmk_restyle().
-#
-# A panel's edge light, tone edge and shadow are one picture per kind, made
-# here as a PNG on first use and stretched by its middle (a 9-slice Frame).
-# A window's margins are negative by the shadow's reach, so a part's box is
-# the panel itself and its shadow falls outside: placing a part, and the
-# centring check (tests/check_kit.py), see the panel, never the shadow.
+# Roboto and the icon fonts are shipped under their licences in fonts/.
+# Windows-native fonts are loaded from the player's system when available.
 
 init 999 python:
 
-    import math as _urmk_math
-
-    # ---- the colours: the only place they are written
+    # Shared palette and component accents.
     URMK_COLOURS = python_dict((
         ("glass", "#dcdfe596"),         # translucent window only
         ("glass-rim", "#ffffffa6"),
@@ -83,7 +58,295 @@ init 999 python:
         ("hover", "#ffffff48"),
         ("accent-hover", "#ffffff14"),
         ("divider", "#253b5340"),
+        ("quick-pins-shown", "#24465b"),
+        ("quick-pins-hidden", "#465b68"),
+        ("quick-pins-ink", "#ffffff"),
+
+        ("window-shadow", "#0000008c"),
+        ("notice-shadow", "#0000008c"),
+        ("drag-grip", "#000"),
+        ("transparent", "#0000"),
+        ("notice-link-hover", "#095b8b"),
+        ("notice-restore-ink", "#19364a"),
+        ("notice-restore-fill", "#eef2f5"),
+        ("notice-row-hover", "#c7e8d6"),
+        ("story-link-hover", "#095B8B"),
+        ("story-card-rim", "#96A8AA"),
+        ("story-card-fill", "#EEF2EF"),
+        ("story-forecast-rim", "#247657"),
+        ("story-legend-rim", "#F3F7F7"),
+        ("story-legend-fill", "#E5EDED"),
+        ("story-overview-rim", "#F4F8F8"),
+        ("story-overview-fill", "#E5EDED"),
+        ("story-overview-position", "#185499"),
+        ("story-scroll-track", "#82949C"),
+        ("story-scroll-thumb", "#D7E2E4"),
+        ("story-back-rim", "#566E7E"),
+        ("story-back-fill", "#F6F6EF"),
+        ("story-close-rim", "#E9F0F1"),
+        ("story-close-fill", "#D5DFE1"),
+        ("story-close-ink", "#152F3A"),
+        ("story-close-hover", "#095B8B"),
+        ("story-icon", "#006953"),
+        ("search-key-selected", "#0b1a3033"),
+        ("save-card-current", "#7ab0ff1a"),
+        ("save-tile-current", "#7ab0ff1f"),
+        ("save-drag-fill", "#0b1a308c"),
     ))
+
+    # ---- sizes, at 1080 lines
+    # text: name -> (size, line height); l and xl are bold
+    URMK_TEXT = python_dict((("s", (16, 24)), ("m", (20, 32)), ("l", (28, 40)), ("xl", (48, 56))))
+    URMK_TEXT_WEIGHTS = {"s": "regular", "m": "regular", "l": "bold", "xl": "bold"}
+    URMK_ICON = 24
+    URMK_QUICK_PIN_ICONS = (u"\ue0c7", u"\ue0c8")  # hidden, shown
+    URMK_QUICK_PIN_BADGE = 28
+    URMK_GAPS = {"tight": 4, "inline": 8, "row": 16, "column": 24}
+    URMK_RADIUS = 14
+    URMK_WINDOW_PAD = (32, 24)
+    URMK_CHIP = (32, 16)                # height, words' padding at each side
+    # button: kind -> (height, words' padding, text size)
+    URMK_BUTTON_SIZE = python_dict((("big", (48, 24, "m")), ("small", (40, 16, "s"))))
+    URMK_SWITCH = (48, 28, 20, 4)       # width, height, knob, the knob's gap to the edge
+    URMK_CHOICES = (40, 4, 32, 16)      # height, inset, a choice's height, its words' padding
+    URMK_ROW = (48, 16, 10)             # a menu row: height, padding at the sides, pointed-at radius
+    # a ground: kind -> (colour, edge light, shadow (down, blur) or None)
+    URMK_GROUNDS = python_dict((
+        ("window", ("glass", True, (16, 48))),
+        ("card", ("glass", True, (4, 16))),
+        ("bubble", ("glass", True, (8, 24))),
+        ("inset", ("glass", True, None)),
+        ("main", ("accent", False, None)),
+        ("warn", ("warn-accent", False, None)),        # the main button, yellow: wait
+        ("gain", ("gain-accent", False, None)),        # the main button, green: done
+        ("plain", ("surface-2", True, None)),
+        ("quiet", (None, False, None)),
+    ))
+    # a button's words: kind -> colour, colour when pointed at or focused
+    URMK_BUTTON_INK = python_dict((
+        ("main", ("on-accent", "on-accent")),
+        ("warn", ("on-tone", "on-tone")),
+        ("gain", ("on-tone", "on-tone")),
+        ("plain", ("ink", "ink")),
+        ("quiet", ("ink-muted", "ink")),
+    ))
+    # the three weights of the drawings (400, 500, 700), as their own files
+    URMK_FONTS = python_dict((("regular", "urmplus/fonts/Roboto-Regular.ttf"),
+                              ("medium", "urmplus/fonts/Roboto-Medium.ttf"),
+                              ("bold", "urmplus/fonts/Roboto-Bold.ttf")))
+    URMK_ICON_FONT = "urmplus/fonts/MaterialIconsOutlined-Regular.otf"
+    URMK_ICON_FONT_SOLID = "urmplus/fonts/MaterialIcons-Regular.ttf"   # the older displays
+    # Roboto's ascent, descent and capital height per point of size. The
+    # engine makes a line the ascent and the descent, each rounded up; the
+    # kit pads it to its line height so that capitals sit in the middle of
+    # it (UX: centred by the ink), measured by tests/check_kit.py.
+    URMK_FONT_METRICS = (1900 / 2048.0, 500 / 2048.0, 1456 / 2048.0)
+
+
+    # Stroke width, in kit pixels.
+    URMK_EDGES = {"rim": 1, "tone-band": 3, "card-band": 4, "card-dash": 8}
+
+    _URMN_HOST_FONT_FILES = (
+        ("regular", "segoeui.ttf"),
+        ("bold", "segoeuib.ttf"),
+    )
+    _URMN_HOST_FONT_ROOT = "urmplus/fonts/native-corner/"
+
+    # Choices and Check ahead, in their 800 x 600 reference space.
+    # Each text role gives ink, optional fill, size and whether it uses bold.
+    URMK_NOTICE_TEXT = {
+        "header": ("#162d37", None, 17, True),
+        "heading": ("#162d37", None, 16, True),
+        "body": ("#162d37", None, 15, False),
+        "hidden": ("#53626a", None, 13, True),
+        "tool": ("#065970", None, 12, True),
+        "variable": ("#065970", None, 15, False),
+        "current": ("#344696", None, 15, False),
+        "arrow": ("#475963", None, 15, False),
+        "inactive": ("#53626a", None, 15, False),
+        "empty": ("#53626a", None, 12, False),
+        "gain": ("#005b43", "#bce8d1", 15, False),
+        "loss": ("#942e43", "#f6b8c4", 15, False),
+        "set": ("#643385", "#e8d5f2", 15, False),
+        "rule": ("#784907", None, 15, False),
+        "operator": ("#784907", None, 13, True),
+        "met": ("#005b43", "#b5e2cc", 13, True),
+        "unmet": ("#942e43", "#f6b8c4", 13, True),
+        "next": ("#005b43", "#c7e8d6", 11, True),
+        "lines": ("#144f82", "#d5e8f8", 12, True),
+        "jump": ("#854320", None, 15, True),
+        "replay": ("#243e91", None, 15, False),
+        "destination": ("#243e91", None, 15, False),
+        "note": ("#475963", None, 14, False),
+        "chevron": ("#475963", None, 16, True),
+    }
+    URMK_NOTICE_LEGEND_TEXT = (11, True)
+    URMK_NOTICE_DIVIDER = "#a9b8be"
+    URMK_NOTICE_SHELL = {
+        "radius": 13, "restore-radius": 4, "restore-stroke": 1, "rim": 1,
+        "shadow-down": 3, "shadow-right": 1, "shadow-blur": 3,
+        "rim-light": .6, "upper-light": .4,
+    }
+
+    # Story line tracks (ink, width), markers (ink, radius) and text roles
+    # (ink, optional fill, size, bold).
+    URMK_STORY_TRACKS = {
+        "taken": ("#006953", 3), "ahead": ("#486375", 2),
+        "unknown": ("#536168", 2), "gap": ("#96A8AA", 1),
+    }
+    URMK_STORY_MARKS = {
+        "check": (("#774705", 8),),
+        "here": (("#185499", 11), ("#EDF6FF", 9), ("#185499", 5)),
+        "unknown": (("#536168", 5), ("#EEF2EF", 3)),
+        "focus": (("#805412", 15),),
+        "entry": (("#006953", 5),),
+        "end": (("#486375", 4),),
+    }
+    URMK_STORY_TEXT = {
+        "header": ("#152F3A", None, 21, True),
+        "context": ("#415861", None, 14, True),
+        "visit": ("#185499", None, 14, True),
+        "title": ("#152F3A", None, 17, True),
+        "body": ("#152F3A", None, 15, False),
+        "note": ("#415861", None, 14, False),
+        "ordinal": ("#415861", None, 13, True),
+        "label": ("#152F3A", None, 14, True),
+        "operator": ("#774705", None, 14, True),
+        "rule": ("#774705", None, 15, True),
+        "variable": ("#075971", None, 15, True),
+        "current": ("#39458B", None, 15, False),
+        "arrow": ("#415861", None, 14, True),
+        "target": ("#144F82", None, 15, True),
+        "met": ("#075B40", "#B5E2CC", 13, True),
+        "unmet": ("#932F42", "#F5C0C9", 13, True),
+        "loss": ("#932F42", "#F5C0C9", 14, True),
+        "gain": ("#075B40", "#B5E2CC", 14, True),
+        "set": ("#623486", "#E8D7F2", 14, True),
+        "hidden": ("#536168", "#DCE2E2", 13, True),
+        "lines": ("#144F82", "#D5E8F8", 12, True),
+        "lines-key": ("#144F82", "#D5E8F8", 11, True),
+        "key": ("#152F3A", None, 12, True),
+        "key-variable": ("#075971", None, 12, True),
+        "key-current": ("#39458B", None, 12, True),
+        "key-forecast": ("#075B40", None, 12, True),
+    }
+    URMK_STORY_RADII = {
+        "card": 9, "chip": 5, "line-chip": 3,
+        "legend-outer": 6, "legend-inner": 5,
+        "legend-card-outer": 2, "legend-card-inner": 1,
+        "legend-forecast-outer": 3, "legend-forecast-inner": 2,
+        "overview-outer": 5, "overview-inner": 5, "scrollbar": 2,
+        "back-outer": 7, "back-inner": 6, "close-outer": 6, "close-inner": 5,
+    }
+    URMK_STORY_STROKES = {
+        "dash-step": 10, "dash-length": 6, "focus": 2,
+        "card": 1, "forecast-card": 3, "arrow": 1, "icon": 2,
+        "overview": 1, "overview-position": 1,
+    }
+
+    # The code's colours, on its opaque ground: one per kind of word, softened
+    # for our panels (the user's 3a). None of them is a tone: they say what a
+    # word is, never good or bad.
+    URMK_CODE_COLOURS = python_dict((
+        ("ground", "#edf0f4"),
+        ("keyword", "#881c4d"),    # a statement or Python keyword, $
+        ("string", "#843c22"),
+        ("name", "#163f7a"),       # a name: a value, a speaker, an image
+        ("call", "#6c4700"),       # a label jumped to, a function called
+        ("number", "#275724"),     # a number, True, False, None
+        ("op", "#303a46"),         # the signs between words
+        ("comment", "#425661"),
+        ("gutter", "#4f5863"),     # the line numbers
+        ("mark", "#c5dcff"),       # a marked line's ground
+        ("bar", "#24384a38"),      # a scrollbar's track
+        ("thumb", "#344b68a6"),    # and its thumb
+    ))
+    URMK_CODE_FONT = "urmplus/fonts/RobotoMono.ttf"
+    URMK_CODE_SIZE = (16, 28)      # the code's words and line, at 1080 lines
+    URMK_CODE_WIDTH = 860          # the panel, at 1080 lines
+    URMK_CODE_SHAPE = {
+        "line-spacing-adjustment": 5, "marked-edge": 3, "note-radius": 3,
+        "ground-radius": 10, "scrollbar-radius": 3, "scrollbar-width": 6,
+    }
+
+    # The page's own grounds, all from the kit's colours: (colour, radius
+    # at 1080 lines).
+    URMK_SEARCH_GROUNDS = python_dict((
+        ("pill", ("surface-2", 20)), ("pill-on", ("accent", 20)),
+        ("key", ("plain-bg", 8)), ("key-on", ("search-key-selected", 8)),
+        ("value", ("surface-2", 8)),
+        ("field-on", ("accent", 14)), ("field", ("surface", 12)),
+    ))
+
+    # Search hover RGB, blend fraction, minimum resulting alpha (0–255).
+    URMK_SEARCH_HOVER = ((255, 255, 255), .08, 40)
+    URMK_SEARCH_SHAPE = {"row-hover": 8, "frozen": 8, "switch": 20, "switch-stroke": 1, "row-selected": 10}
+    URMK_SAVE_RADII = {"card": 14, "tile": 14, "drag": 8, "name": 8, "pill": 20,
+                       "field": 10, "control": 16, "row-hover": 10}
+    URMK_SHEET_RADII = {"icon-hover": 20, "button": 14, "face": 12, "meter": 2, "rung-hover": 10}
+    URMK_RENAMER_RADIUS = 7
+    URMK_UI_ICON_SIZE = {"hub-badge": 16, "search-query": 32, "search-freeze": 20,
+                         "save-rename": 20, "save-resume": 20}
+
+    # Renamer sizes at 1080 lines, before the player's text scaling.
+    URMK_RENAMER_TEXT = {"preview": 25, "list": 23, "record": 21,
+                         "example": 23, "field-label": 20, "field-entry": 23}
+
+    # Route map text sizes feed the same text measurement and rendering.
+    URMK_ROUTE_TEXT = {
+        "location": 14, "note": 15, "body": 16, "marker": 17, "small-icon": 18,
+        "card-title": 19, "summary": 20, "empty": 24, "legend-marker": 26,
+        "heading": 28, "heading-icon": 32,
+    }
+    # Compact Story line text roles give (1080-line size, minimum pixels).
+    URMK_COMPACT_STORY_TEXT = {
+        "quiet": (14, 12), "note": (15, 12), "body": (16, 13),
+        "summary-row": (18, 13), "choice": (18, 14), "card-title": (19, 15),
+        "summary": (20, 14), "fold-icon": (20, 15), "empty": (24, 18), "heading": (28, 20),
+    }
+    URMK_COMPACT_STORY_ICON = 32
+
+    # Pin typeface and measured ink insets as fractions of the text size.
+    # Keep these together when changing the face. Insets are left, right,
+    # top and bottom; the advance and line height describe its glyph box.
+    URMK_PIN_FONT = "DejaVuSans-Bold.ttf"
+    URMK_PIN_DIGIT_ADVANCE = 0.70
+    URMK_PIN_LINE_HEIGHT = 1.165
+    URMK_PIN_DIGIT_INSETS = {
+        "0": (0.0725, 0.0250, 0.190, 0.220), "1": (0.1475, 0.0375, 0.200, 0.235),
+        "2": (0.1250, 0.0450, 0.185, 0.235), "3": (0.1050, 0.0425, 0.190, 0.220),
+        "4": (0.0700, 0.0250, 0.200, 0.235), "5": (0.1100, 0.0400, 0.200, 0.220),
+        "6": (0.0850, 0.0325, 0.190, 0.220), "7": (0.1050, 0.0425, 0.200, 0.235),
+        "8": (0.0900, 0.0350, 0.190, 0.220), "9": (0.0800, 0.0375, 0.190, 0.220)}
+
+
+    # Compact Story line and route map before the canvas.
+    URMK_LEGACY_STORY_SHAPE = {"summary": 14, "overview": 8, "scrollbar": 3, "callout": 10,
+                               "row": 8, "rail": 5, "section": 10, "card": 10, "card-stroke": 2}
+    URMK_ROUTE_MAP_RADII = {"scrollbar": 3, "card": 14, "overview": 10, "summary": 14}
+    URMK_LEGACY_CHIP_RADIUS = 8
+    URMK_OLD_TEXT_SIZE = {"body": 24, "description": 20, "dialog-icon": 28,
+                          "close": 24, "flag-value": 19, "flag-detail": 16}
+
+    # The index deliberately inherits the game's default face.
+    URMK_INDEX_TEXT = (16, "#ffffffdd", (2, "#000000aa", 0, 0))
+
+    # MRM's Glass strip and Subtitles only. Native say fonts and speaker
+    # colours take precedence where the engine already supplies them.
+    URMK_TEXTBOX_GLASS = {
+        "radius": 18, "rgb": (32, 35, 42), "opacity": .82,
+        "rim-width": 1, "rim-rgba": (255, 255, 255, 255),
+        "upper-rim": .42, "lower-rim": .26,
+    }
+    # Height, RGB, pivot as a percent, then pivot and final alpha (0–255).
+    URMK_TEXTBOX_FADE = (160, (16, 17, 22), 70, 173, 201)
+    URMK_TEXTBOX_TEXT = {
+        "dialogue-size": 45, "speaker-size": 34, "dialogue-weight": "medium",
+        "speaker-weight": "bold", "dialogue-ink": "#f2f3f5", "speaker-ink": "#f5d5b6",
+        "outline-width": 2, "outline-ink": "#0f1013b0", "outline-drop": 1,
+    }
+
+    # Legacy compatibility palette
     # Fixed compatibility colors for the standalone gallery button,
     # old Flags controls and legacy model helpers (urm_map_colour).
     URMK_OLD_COLOURS = python_dict((
@@ -117,16 +380,30 @@ init 999 python:
         ("close", "#a80000"), ("closeHover", "#c61e1eff"), ("closeInk", "#fde7e9"),
         ("veil", "#0c134f66"), ("description", "#e4e4e473"),
     ))
+
+    # The screen kit renders the profile above. The matching screen parts
+    # live in game_screens/16_kit.rpy.
+
+    import math as _urmk_math
+
+    URMK_GLASS_RANGE = (55, 99)
+    _URMK_GLASS = tuple(renpy.easy.color(URMK_COLOURS["glass"]))
+    _URMK_GLASS_DEFAULT = _urm_percent_value((_URMK_GLASS[3] * 100 + 127) // 255, URMK_GLASS_RANGE)
+    _urm_setting_add("urmcGlassOpacity", _URMK_GLASS_DEFAULT)
+    _urm_row_add("glass_opacity", "look", "MRM glass opacity",
+                 u"%d\u2013%d%% \u00b7 Default %d%%" % (URMK_GLASS_RANGE + (_URMK_GLASS_DEFAULT,)),
+                 (), setting="urmcGlassOpacity", order=35, percent=URMK_GLASS_RANGE, percent_release=True)
+
+    def _urmk_glass_alpha():
+        value = _urm_percent_value(_urm_setting("urmcGlassOpacity"), URMK_GLASS_RANGE)
+        if value == _URMK_GLASS_DEFAULT:
+            return _URMK_GLASS[3]
+        return (value * 255 + 50) // 100
+
     URMK_TONES = ("gain", "warn", "loss", "set", "plain", "frozen", "watch", "ignored")
     _URMK_TONE_ALIAS = python_dict((("other", "plain"),))
 
-    # ---- sizes, at 1080 lines
-    # text: name -> (size, line height); l and xl are bold
-    URMK_TEXT = python_dict((("s", (16, 24)), ("m", (20, 32)), ("l", (28, 40)), ("xl", (48, 56))))
-    URMK_ICON = 24
-    URMK_GAPS = (8, 16, 24, 32, 48, 64)
-    URMK_RADIUS = 14
-    URMK_CHIP = (32, 16)                # height, words' padding at each side
+
     def urmk_tip_words(words):
         """A tooltip is text or absent, so any screen can display it safely."""
         return words if isinstance(words, (type(""), type(u""))) else None
@@ -147,51 +424,14 @@ init 999 python:
             if ev.type == pygame_sdl2.MOUSEBUTTONDOWN and getattr(ev, "button", None) in (4, 5):
                 raise renpy.display.core.IgnoreEvent()
             return None
-    # button: kind -> (height, words' padding, text size)
-    URMK_BUTTON_SIZE = python_dict((("big", (48, 24, "m")), ("small", (40, 16, "s"))))
-    URMK_SWITCH = (48, 28, 20, 4)       # width, height, knob, the knob's gap to the edge
-    URMK_CHOICES = (40, 4, 32, 16)      # height, inset, a choice's height, its words' padding
-    URMK_ROW = (48, 16, 10)             # a menu row: height, padding at the sides, pointed-at radius
-    # a ground: kind -> (colour, edge light, shadow (down, blur) or None)
-    URMK_GROUNDS = python_dict((
-        ("window", ("glass", True, (16, 48))),
-        ("card", ("glass", True, (4, 16))),
-        ("bubble", ("glass", True, (8, 24))),
-        ("inset", ("glass", True, None)),
-        ("main", ("accent", False, None)),
-        ("warn", ("warn-accent", False, None)),        # the main button, yellow: wait
-        ("gain", ("gain-accent", False, None)),        # the main button, green: done
-        ("plain", ("surface-2", True, None)),
-        ("quiet", (None, False, None)),
-    ))
-    # painted ahead by the worker, in this order (_urmk_paint_ahead)
-    URMK_GROUNDS_AHEAD = ("window", "card", "bubble", "inset", "plain", "quiet", "main", "warn", "gain")
-    # a button's words: kind -> colour, colour when pointed at or focused
-    URMK_BUTTON_INK = python_dict((
-        ("main", ("on-accent", "on-accent")),
-        ("warn", ("on-tone", "on-tone")),
-        ("gain", ("on-tone", "on-tone")),
-        ("plain", ("ink", "ink")),
-        ("quiet", ("ink-muted", "ink")),
-    ))
-    # the three weights of the drawings (400, 500, 700), as their own files
-    URMK_FONTS = python_dict((("regular", "urmplus/fonts/Roboto-Regular.ttf"),
-                              ("medium", "urmplus/fonts/Roboto-Medium.ttf"),
-                              ("bold", "urmplus/fonts/Roboto-Bold.ttf")))
-    URMK_ICON_FONT = "urmplus/fonts/MaterialIconsOutlined-Regular.otf"
-    URMK_ICON_FONT_SOLID = "urmplus/fonts/MaterialIcons-Regular.ttf"   # the older displays
-    # Roboto's ascent, descent and capital height per point of size. The
-    # engine makes a line the ascent and the descent, each rounded up; the
-    # kit pads it to its line height so that capitals sit in the middle of
-    # it (UX: centred by the ink), measured by tests/check_kit.py.
-    _URMK_ROBOTO = (1900 / 2048.0, 500 / 2048.0, 1456 / 2048.0)
-
     class _URMKLook(python_object):
         pass
 
     urmk_look = _URMKLook()
     urmk_look.text = 1.0            # the text scale: one value for a text size setting
     urmk_look.made = python_dict()  # pictures, made once per run
+    urmk_look.glass_alpha = None
+    urmk_look.glass_pictures = python_dict()
 
     class _URMKBack(python_object):
         """A ground to draw a part on: its picture and how far its shadow
@@ -224,6 +464,10 @@ init 999 python:
         return int(n * (config.screen_height / 1080.0))
 
     def urmk_colour(token):
+        if token == "glass":
+            alpha = _urmk_glass_alpha()
+            if alpha != _URMK_GLASS[3]:
+                return _URMK_GLASS[:3] + (alpha,)
         return URMK_COLOURS[token]
 
     def urmk_tone(tone):
@@ -328,7 +572,10 @@ init 999 python:
         return (colour[0] / 255.0 * k + r * (1.0 - k), colour[1] / 255.0 * k + g * (1.0 - k),
                 colour[2] / 255.0 * k + b * (1.0 - k), k + a * (1.0 - k))
 
-    def _urmk_ground_paint(radius, ground, light, edge, shadow, hover):
+    def _urmk_shadow_insets(down, blur):
+        return blur, max(0, blur - down), blur, blur + down
+
+    def _urmk_ground_paint(radius, ground, light, edge, shadow, hover, layers=False):
         """A rounded part, its edge light and tone edge laid on its top, its
         shadow around it: (PNG, left, top, right, bottom), the last four how
         far the shadow reaches past the part. The part is 2r + 4 pixels
@@ -337,8 +584,7 @@ init 999 python:
 
         if shadow:
             down, blur = urmk_px(shadow[0]), urmk_px(shadow[1])
-            left = right = blur
-            top, bottom = max(0, blur - down), blur + down
+            left, top, right, bottom = _urmk_shadow_insets(down, blur)
             spread = max(0.5, blur / 2.0) * _urmk_math.sqrt(2.0)
         else:
             down = blur = left = right = top = bottom = 0
@@ -348,10 +594,16 @@ init 999 python:
         fill = _urmk_rgba(ground) if ground else None
         tone = _urmk_rgba(URMK_COLOURS.get(urmk_tone(edge) + "-accent", urmk_chip_ink(edge))) if edge else None
         rim = _urmk_rgba("glass-rim" if ground == "glass" else "line")
-        dark = _urmk_rgba("scrim")
+        dark = _urmk_rgba("window-shadow")
         veil = _urmk_rgba("accent-hover" if ground in ("accent", "warn-accent", "gain-accent") else "hover")
-        band = urmk_px(3)
-        one = max(1, urmk_px(1))
+        band = urmk_px(URMK_EDGES["tone-band"])
+        one = max(1, urmk_px(URMK_EDGES["rim"]))
+
+        def pixel(r, g, b, a):
+            if a <= 0.0:
+                return (0, 0, 0, 0)
+            return (int(round(r / a * 255)), int(round(g / a * 255)), int(round(b / a * 255)),
+                    int(round(a * 255)))
 
         def at(i, j):
             x, y = i + 0.5, j + 0.5
@@ -361,7 +613,11 @@ init 999 python:
             if shadow:
                 d = _urmk_distance(x, y - down, box, radius)
                 r, g, b, a = _urmk_lay(dark, 0.5 * _urmk_math.erfc(d / spread) * (1.0 - cov), r, g, b, a)
-            if fill:
+            if layers:
+                under = pixel(r, g, b, a)
+                mask = fill[:3] + (int(round(cov * 255)),)
+                r = g = b = a = 0.0
+            elif fill:
                 r, g, b, a = _urmk_lay(fill, cov, r, g, b, a)
             if ground == "glass":
                 rim_cover = cov - _urmk_cover(one + distance)
@@ -374,12 +630,86 @@ init 999 python:
             if light:
                 r, g, b, a = _urmk_lay(rim, max(0.0, cov - _urmk_cover(_urmk_distance(x, y - one, box, radius))),
                                        r, g, b, a)
-            if a <= 0.0:
-                return (0, 0, 0, 0)
-            return (int(round(r / a * 255)), int(round(g / a * 255)), int(round(b / a * 255)),
-                    int(round(a * 255)))
+            finish = pixel(r, g, b, a)
+            return (under, mask, finish) if layers else finish
 
         return w, h, at, left, top, right, bottom
+
+    def _urmk_glass_planes(w, h, at, pictures):
+        """Paint shadow, solid fill mask, and rims into three fixed images.
+
+        Each row shares one geometry pass. The engine scales only the fill
+        mask's alpha, so a new percentage never repaints the pixels.
+        """
+        rows = (bytearray(), bytearray(), bytearray())
+        for y in range(h):
+            left = tuple(at(x, y) for x in range((w + 1) // 2))
+            for row, pixels in zip(rows, zip(*left)):
+                row.append(0)
+                for pixel in pixels:
+                    row.extend(pixel)
+                for x in range(w // 2 - 1, -1, -1):
+                    row.extend(pixels[x])
+            yield
+        pictures.extend(_urmk_png_bytes(w, h, row) for row in rows)
+
+    def _urmk_glass_variant(key, canvas, alpha):
+        # Only the three fixed image planes and the current blend are cached.
+        look = urmk_look
+        if look.glass_alpha != alpha:
+            look.glass_alpha = alpha
+            look.glass_pictures.clear()
+        current = look.glass_pictures.get(key)
+        if current is None:
+            under, mask, over = canvas
+            fill = Transform(mask, alpha=alpha / 255.0)
+            current = Fixed(under, fill, over) if under is not None else fill
+            look.glass_pictures[key] = current
+        return current
+
+    class _URMKGlassFallback(renpy.display.core.Displayable):
+        """A solid ground within the final fill area while geometry paints."""
+
+        def __init__(self, inset):
+            super(_URMKGlassFallback, self).__init__()
+            self.inset = inset
+            self.fill = Solid(urmk_colour("surface"))
+
+        def visit(self):
+            return [self.fill]
+
+        def render(self, width, height, st, at):
+            left, top, right, bottom = self.inset
+            fill_w, fill_h = width - left - right, height - top - bottom
+            out = renpy.Render(width, height)
+            if fill_w > 0 and fill_h > 0:
+                out.blit(renpy.render(self.fill, fill_w, fill_h, st, at), (left, top))
+            return out
+
+    def _urmk_glass_fallback(inset):
+        key = ("glass-fallback", inset)
+        found = urmk_look.made.get(key)
+        if found is None:
+            found = urmk_look.made[key] = _URMKGlassFallback(inset)
+        return found
+
+    def _urmk_glass_job(key):
+        return "glass %r" % (key,)
+
+    def _urmk_glass_painted(_result):
+        if _urmk_glass_alpha() != _URMK_GLASS[3]:
+            renpy.restart_interaction()
+
+    def _urmk_prepare_glass(key, paint):
+        """Prepare new geometry between frames when the game is running."""
+        if not _urmk_live():
+            for _step in paint():
+                pass
+            return True
+        job = _urmk_glass_job(key)
+        if _urm_work_state(job) not in ("waiting", "running"):
+            _urm_work_slices(job, paint, _urmk_glass_painted, first=True)
+        return False
 
     def urmk_back(kind, edge=None, hover=False):
         """The ground of a part: 'window', 'card', 'bubble', 'inset', or a button's
@@ -387,35 +717,63 @@ init 999 python:
         hover: as pointed at or focused. Made once per run."""
 
         radius = urmk_px(URMK_RADIUS)
-        key = (kind, edge, hover, radius)
+        glass = URMK_GROUNDS[kind][0] == "glass"
+        alpha = _urmk_glass_alpha() if glass else _URMK_GLASS[3]
+        layers = alpha != _URMK_GLASS[3]
+        key = (kind, edge, hover, radius, layers)
         found = urmk_look.made.get(key)
+        if layers and found is None:
+            if _urmk_prepare_glass(key, lambda: _urmk_back_paint(kind, edge, hover, True, radius)):
+                found = urmk_look.made[key]
+            else:
+                default = urmk_look.made.get((kind, edge, hover, radius, False))
+                if default is not None:
+                    return default
+                shadow = URMK_GROUNDS[kind][2]
+                inset = _urmk_shadow_insets(urmk_px(shadow[0]), urmk_px(shadow[1])) if shadow else (0, 0, 0, 0)
+                return _URMKBack(_urmk_glass_fallback(inset), *inset)
         if found is None:
-            for _step in _urmk_back_paint(kind, edge, hover):
+            for _step in _urmk_back_paint(kind, edge, hover, layers):
                 pass
             found = urmk_look.made[key]
+        if layers:
+            image = _urmk_glass_variant(key, found.image, alpha)
+            return _URMKBack(image, found.left, found.top, found.right, found.bottom)
         return found
 
-    def _urmk_back_paint(kind, edge=None, hover=False):
+    def _urmk_back_paint(kind, edge=None, hover=False, layers=False, radius=None):
         """Paint urmk_back's picture, a row per step, and keep it: the
         worker paints the usual ones ahead (_urmk_paint_ahead), so a screen
         opened for the first time finds them made."""
 
-        radius = urmk_px(URMK_RADIUS)
-        key = (kind, edge, hover, radius)
+        if radius is None:
+            radius = urmk_px(URMK_RADIUS)
+        key = (kind, edge, hover, radius, layers)
         if key in urmk_look.made:
             return
         ground, light, shadow = URMK_GROUNDS[kind]
-        w, h, at, left, top, right, bottom = _urmk_ground_paint(radius, ground, light, edge, shadow, hover)
-        rows = bytearray()
-        for row in _urmk_png_rows(w, h, at, True):
-            rows.extend(row)
-            yield
+        w, h, at, left, top, right, bottom = _urmk_ground_paint(radius, ground, light, edge, shadow, hover, layers)
+        pngs = python_list()
+        if layers:
+            for _step in _urmk_glass_planes(w, h, at, pngs):
+                yield
+        else:
+            rows = bytearray()
+            for row in _urmk_png_rows(w, h, at, True):
+                rows.extend(row)
+                yield
+            pngs.append(_urmk_png_bytes(w, h, rows))
         if key in urmk_look.made:
             return
-        png = _urmk_png_bytes(w, h, rows)
-        name = "urmk_%s_%s_%d_%d.png" % (kind, edge or "none", int(hover), radius)
-        image = Frame(im.Data(png, name), left + radius, top + radius, right + radius, bottom + radius)
+        name = "urmk_%s_%s_%d_%d_%s" % (kind, edge or "none", int(hover), radius,
+                                        "planes" if layers else _URMK_GLASS[3] if ground == "glass" else "fixed")
+        frames = tuple(Frame(im.Data(png, "%s_%d.png" % (name, i)), left + radius, top + radius,
+                             right + radius, bottom + radius) for i, png in enumerate(pngs))
+        image = frames if layers else frames[0]
         urmk_look.made[key] = _URMKBack(image, left, top, right, bottom)
+
+    # Paint the common grounds between frames before they are used.
+    URMK_GROUNDS_AHEAD = ("window", "card", "bubble", "inset", "plain", "quiet", "main", "warn", "gain")
 
     def _urmk_paint_ahead():
         """The worker's job: every ground of URMK_GROUNDS, at rest and
@@ -429,6 +787,14 @@ init 999 python:
 
     _urm_work_slices("kit pictures", _urmk_paint_ahead)
 
+    def _urmk_glass_ahead():
+        radius = urmk_px(URMK_RADIUS)
+        key = ("window", None, False, radius, True)
+        _urm_work_slices(_urmk_glass_job(key), lambda: _urmk_back_paint("window", layers=True, radius=radius),
+                         _urmk_glass_painted)
+
+    _urmk_glass_ahead()
+
     def urmk_pill(colour, radius):
         """A soft pill in one solid colour, `radius` round at each end."""
 
@@ -441,6 +807,13 @@ init 999 python:
             found = Frame(im.Data(png, name), radius, radius)
             urmk_look.made[key] = found
         return found
+
+    def urmk_glass_pill(radius):
+        alpha = _urmk_glass_alpha()
+        if alpha == _URMK_GLASS[3]:
+            return urmk_pill(URMK_COLOURS["glass"], radius)
+        mask = urmk_pill(_URMK_GLASS[:3] + (255,), radius)
+        return _urmk_glass_variant(("glass-pill", radius), (None, mask, None), alpha)
 
     def urmk_ring(colour, radius, width):
         """A soft pill's outline alone, `width` thick, in one colour: an
@@ -466,6 +839,9 @@ init 999 python:
     def urmk_chip_bg(tone):
         return urmk_pill(urmk_chip_fill(tone), urmk_px(URMK_CHIP[0]) // 2)
 
+    def urmk_card_band():
+        return max(2, urmk_px(URMK_EDGES["card-band"]))
+
     def urmk_edged_back(tone, dashed=False):
         """A group's card: its tone's tint, round, with an edge down its
         left side in the tone's edge colour, dashed or whole, so groups side
@@ -473,7 +849,8 @@ init 999 python:
         Made once per run."""
 
         radius = urmk_px(URMK_RADIUS)
-        bar, dash = max(2, urmk_px(4)), max(4, urmk_px(8))
+        bar = urmk_card_band()
+        dash = max(4, urmk_px(URMK_EDGES["card-dash"]))
         key = ("edged", tone, dashed, radius, bar, dash)
         found = urmk_look.made.get(key)
         if found is None:
@@ -571,14 +948,15 @@ init 999 python:
             one = Style(style.urmk_text)
             px = urmk_px(size * scale)
             high = urmk_px(line * scale)
-            up = int(_urmk_math.ceil(px * _URMK_ROBOTO[0]))
-            down = int(_urmk_math.ceil(px * _URMK_ROBOTO[1]))
-            above = int(round(high / 2.0 - up + px * _URMK_ROBOTO[2] / 2.0))
+            up = int(_urmk_math.ceil(px * URMK_FONT_METRICS[0]))
+            down = int(_urmk_math.ceil(px * URMK_FONT_METRICS[1]))
+            above = int(round(high / 2.0 - up + px * URMK_FONT_METRICS[2] / 2.0))
             one.size = px
             one.line_leading = above
             one.line_spacing = high - up - down - above
-            if name in ("l", "xl"):
-                one.font = URMK_FONTS["bold"]
+            weight = URMK_TEXT_WEIGHTS[name]
+            if weight != "regular":
+                one.font = URMK_FONTS[weight]
             setattr(style, "urmk_" + name, one)
             if name in ("s", "m"):          # chips, buttons, labels: 500
                 medium = Style(one)
@@ -600,6 +978,12 @@ init 999 python:
             setattr(style, name, ground)
 
     urmk_restyle()
+
+    # The script-index overlay keeps the game's default font and layout.
+    style.urmk_index_progress = Style(style.default)
+    style.urmk_index_progress.size = URMK_INDEX_TEXT[0]
+    style.urmk_index_progress.color = URMK_INDEX_TEXT[1]
+    style.urmk_index_progress.outlines = (URMK_INDEX_TEXT[2],)
 
     # ---- persistent width cache (DECISIONS 2026-11-26):
     # Cache measured text widths (plain ints in _urm_kept, never saved) keyed by
@@ -736,6 +1120,27 @@ init 999 python:
             renpy.restart_interaction()
 
 
+# ---- progress overlay: the index supplies the message and refresh timing
+
+init 999 python:
+
+    def _urmk_index_display(st, at):
+        words, again = _urmi_progress_message()
+        return (Text(words, style="urmk_index_progress") if words is not None else Null(), again)
+
+    def _urmk_index_interact():
+        if not _urmi_progress_visible():
+            return
+        try:
+            if not renpy.get_screen("urmi_progress", layer=_urmi_layer):
+                renpy.show_screen("urmi_progress", _layer=_urmi_layer)
+        except Exception:
+            pass
+
+    if _urmk_index_interact not in config.interact_callbacks:
+        config.interact_callbacks.append(_urmk_index_interact)
+
+
 # ---- the older displays' look (see the top): URM's first theme. Its own
 # block, after the kit's: what it draws with is the engine's own (Solid,
 # Frame, InputValue), which the kit's block does not need.
@@ -782,11 +1187,11 @@ init 999 python:
         for name in ("hbox", "vbox", "label"):
             make(name, base)
         words = make("text", base, ("font", URMK_FONTS["regular"]), ("color", urmk_colour("ink")),
-                     ("size", cut(24)), ("text_align", 0.0), ("outlines", []), ("alt", ""))
+                     ("size", cut(URMK_OLD_TEXT_SIZE["body"])), ("text_align", 0.0), ("outlines", []), ("alt", ""))
         make("label_text", words, ("bold", True))
         icon = make("icon", words, ("font", URMK_ICON_FONT))
         make("iconSolid", icon, ("font", URMK_ICON_FONT_SOLID))
-        make("description", words, ("size", cut(20)), ("color", urmk_colour("ink-muted")))
+        make("description", words, ("size", cut(URMK_OLD_TEXT_SIZE["description"])), ("color", urmk_colour("ink-muted")))
         make("overlay", style.default, ("background", Solid(urmk_colour("scrim"))))
         frame = make("frame", base, ("background", Solid(c["button"])),
                      ("xpadding", cut(7)), ("ypadding", cut(5)))
@@ -807,7 +1212,7 @@ init 999 python:
              ("hover_font", URMK_ICON_FONT_SOLID))
         make("input", button_text)
         # the dialog (urmk_old_dialog)
-        make("dialog", frame, ("background", urmk_back("inset").image), ("xpadding", 2), ("ypadding", 2))
+        make("dialog", frame, ("xpadding", 2), ("ypadding", 2))
         make("dialogContent", frame, ("background", None), ("yoffset", cut(-20)),
              ("left_padding", cut(20)), ("right_padding", cut(20)), ("top_padding", 0),
              ("bottom_padding", cut(10)))
@@ -817,7 +1222,7 @@ init 999 python:
                      ("xpadding", cut(16)), ("ypadding", 0))
         make("dialogCloseButton", close, ("background", Solid(c["close"])),
              ("hover_background", Solid(c["closeHover"])))
-        make("dialogIcon", style.urmk_old_iconSolid, ("size", cut(28)))
+        make("dialogIcon", style.urmk_old_iconSolid, ("size", cut(URMK_OLD_TEXT_SIZE["dialog-icon"])))
 
     _urmk_old_restyle()
 

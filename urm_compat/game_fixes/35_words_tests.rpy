@@ -196,7 +196,7 @@
     # are here" box) needs nothing of its own any more: the pill is solid.
 
     def urm_chip_bg(tone, loud=False, faded=False):
-        return urmk_pill(urmk_chip_fill(tone, faded), max(4, urmk_px_cut(8)))
+        return urmk_pill(urmk_chip_fill(tone, faded), max(4, urmk_px_cut(URMK_LEGACY_CHIP_RADIUS)))
 
     def urm_chip_ink(tone, loud=False, faded=False):
         return urmk_chip_ink(tone, faded)
@@ -896,11 +896,6 @@
         return rejected if len(seen) == len(kept) else ()
 
 
-    _URMN_HOST_FONT_FILES = (
-        ("regular", "segoeui.ttf"),
-        ("bold", "segoeuib.ttf"),
-    )
-    _URMN_HOST_FONT_ROOT = "urmplus/fonts/native-corner/"
     _URMN_FONTS = python_dict()
 
     def _urmn_host_fonts():

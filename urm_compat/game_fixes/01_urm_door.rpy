@@ -513,6 +513,7 @@ init 999 python:
             self.rows = python_dict()
             self.statuses = python_dict()   # name -> _URMOffer: what the button says
             self.under = python_dict()      # name -> _URMOffer: a part under the button
+            self.quick_toggles = python_dict()
             self.failed = python_set()      # what was said in the log already
 
     def _urm_offers():
@@ -701,6 +702,25 @@ init 999 python:
                 _urm_offer_failed("part under the button", u.name, error)
         return out
 
+    def _urm_quick_toggle_add(name, setting, icons, available, active, toggle, tip):
+        """Offer a session toggle in Quick access when the feature can use it."""
+        _urm_offers().quick_toggles[name] = _URMOffer(
+            name=name, setting=setting, icons=icons, available=available, active=active, toggle=toggle, tip=tip)
+
+    def _urm_quick_toggle(name):
+        return _urm_offers().quick_toggles.get(name)
+
+    def _urm_quick_toggles():
+        for offer in sorted(_urm_offers().quick_toggles.values(), key=lambda offer: offer.name):
+            if _urm_setting(offer.setting) and offer.available():
+                yield offer
+
+    def _urm_quick_toggle_changed(name):
+        """A feature's availability changed after a frame was drawn."""
+        offer = _urm_quick_toggle(name)
+        if offer and _urm_setting(offer.setting) and _urm_setting("urmcQuick"):
+            renpy.restart_interaction()
+
     def _urm_player_text_add(fn, revision):
         offers = _urm_offers()
         offers.player_text = fn
@@ -749,7 +769,7 @@ init 999 python:
                       key=lambda s: (s.order, s.name))
 
     def _urm_row_add(name, section, words, about, options, setting=None, get=None, put=None,
-                     order=50, percent=False, parent=None, unavailable=None):
+                     order=50, percent=False, parent=None, unavailable=None, percent_release=False):
         """A row of the URM+ settings page, named `name` (unique), in
         `section`. words: its title; about: one plain sentence under it.
         options: a tuple of (words, value) in the order shown, or a
@@ -757,13 +777,18 @@ init 999 python:
         setting: the name of a setting of ours (_urm_setting_add): the row
         shows its two levels, this game (which can be cleared) and all
         games. Or get() and put(value): a value the engine keeps for this
-        game alone; the row shows only this game. percent: use a 0-100
-        slider in place of the choices. parent is the setting that enables
-        a child row, separately at each scope."""
+        game alone; the row shows only this game. percent: True for 0-100,
+        or a (minimum, maximum) range for a slider in place of the choices.
+        percent_release applies mouse changes when the slider is released.
+        parent enables a child row separately at each scope."""
         _urm_offers().rows[name] = _URMOffer(
             name=name, section=section, words=words, about=about, options=options,
-            setting=setting, get=get, put=put, order=order, percent=percent,
-            parent=parent, unavailable=unavailable)
+            setting=setting, get=get, put=put, order=order,
+            percent=(0, 100) if percent is True else percent,
+            parent=parent, unavailable=unavailable, percent_release=percent_release)
+
+    def _urm_percent_value(value, bounds):
+        return max(bounds[0], min(bounds[1], int(value)))
 
     def _urm_rows(section):
         """The rows of a section, in their order."""
@@ -792,6 +817,9 @@ init 999 python:
                                  shared=None, value=game, own=True, enabled=True, shared_enabled=False)
             game = _urm_setting_at(r.setting, False)
             shared = _urm_setting_at(r.setting, True)
+            if r.percent:
+                game = _urm_percent_value(game, r.percent) if game is not None else None
+                shared = _urm_percent_value(shared, r.percent)
             return _URMOffer(name=name, options=options, percent=r.percent, game_only=False, game=game,
                              shared=shared, value=game if game is not None else shared,
                              own=game is not None, enabled=_urm_row_enabled(r),
@@ -806,6 +834,8 @@ init 999 python:
         r = _urm_offers().rows[name]
         if not _urm_row_enabled(r, all_games):
             return
+        if r.percent:
+            value = _urm_percent_value(value, r.percent)
         if r.setting is None:
             r.put(value)
             renpy.restart_interaction()

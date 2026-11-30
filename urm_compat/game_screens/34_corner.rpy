@@ -72,7 +72,7 @@ screen urm_corner_restore(card, pointed):
     $ mark = _urmn_px(8)
     $ x, y, w, h = next(part[1:5] for part in card[7] if part[0] == "word" and part[8] and part[8][0] == "minimize")
     $ bx, by = x + (w - size) // 2, y + (h - size) // 2
-    $ glass, (left, top, right, bottom) = _urmn_shell(4)
+    $ glass, (left, top, right, bottom) = _urmn_shell(URMK_NOTICE_SHELL["restore-radius"])
     fixed:
         xpos (bx - left)
         ypos (by - top)
@@ -90,7 +90,7 @@ screen urm_corner_restore(card, pointed):
         fixed:
             align (0.5, 0.5)
             xysize (mark, mark)
-            add urmk_ring(("#095b8b" if pointed == label else "#19364a"), 0, max(1, _urmn_px(1)))
+            add urmk_ring(urmk_colour("notice-link-hover" if pointed == label else "notice-restore-ink"), 0, max(1, _urmn_px(URMK_NOTICE_SHELL["restore-stroke"])))
     if pointed == label:
         $ tw, th, _baseline, tip = _urmn_text(label, "tool")
         $ pad = _urmn_px(4)
@@ -98,7 +98,7 @@ screen urm_corner_restore(card, pointed):
             xpos (bx + size - tw - pad * 2)
             ypos (by + size + pad)
             xysize (tw + pad * 2, th + pad * 2)
-            add urmk_pill("#eef2f5", pad)
+            add urmk_pill(urmk_colour("notice-restore-fill"), pad)
             add tip align (0.5, 0.5)
 
 screen urm_corner_card(card, beside, marked, pointed):
@@ -184,7 +184,7 @@ screen urm_corner_parts(parts, kind, beside, note_key, marked, pointed, offset=0
                     alt ("Minimize notifications" if task[0] == "minimize" else label)
                     tooltip urmk_tip_words(tip)
                     padding (0, 0)
-                    hover_background (None if heading else "#c7e8d6")
+                    hover_background (None if heading else urmk_colour("notice-row-hover"))
                     action _urmn_action(task, beside, note_key)
                     add word
                 if mute_tip and pointed == mute_tip:
@@ -210,7 +210,7 @@ screen urm_corner_parts(parts, kind, beside, note_key, marked, pointed, offset=0
                 alt ("Cancel queued Take" if queued else "Take")
                 tooltip urmk_tip_words(tip)
                 padding (0, 0)
-                hover_background "#c7e8d6"
+                hover_background urmk_colour("notice-row-hover")
                 action (command if showing else NullAction())
                 if showing:
                     add word

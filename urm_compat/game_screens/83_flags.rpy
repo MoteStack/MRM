@@ -49,7 +49,7 @@ screen urmfl_flags():
                         textbutton ("true" if _urmflState else "false") xminimum urmk_px_cut(70) text_size urmk_px_cut(17) substitute False action Function(urmfl_set, _urmflName, not _urmflState)
                         textbutton "Details" text_size urmk_px_cut(17) substitute False action Function(urmfl_details, _urmflName)
                         textbutton (u'\ue7f4' if urmal_is(_urmflName) else u'\ue7f6') style 'urmk_old_icon_button' selected urmal_is(_urmflName) tooltip 'Alert when the game checks this' hovered SetScreenVariable('_urmflTip', _urmflName) unhovered SetScreenVariable('_urmflTip', None) action Function(urmal_toggle, _urmflName)
-                        add urmk_word(_urmflWord, style='urmk_old_text', size=urmk_px_cut(19), yalign=0.5)
-                        add urmk_word(_urmflInfo, style='urmk_old_text', size=urmk_px_cut(16), color=urmk_colour('ink-muted'), yalign=0.5)
+                        add urmk_word(_urmflWord, style='urmk_old_text', size=urmk_px_cut(URMK_OLD_TEXT_SIZE['flag-value']), yalign=0.5)
+                        add urmk_word(_urmflInfo, style='urmk_old_text', size=urmk_px_cut(URMK_OLD_TEXT_SIZE['flag-detail']), color=urmk_colour('ink-muted'), yalign=0.5)
                         if _urmflTip == _urmflName:
                             use urmk_tip('urmfl_flags')

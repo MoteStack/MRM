@@ -84,7 +84,7 @@ screen urmi_icon(icon, tip, action, on=False, live=True, lit='accent-ink'):
     button:
         style 'urmk_button'
         xysize (urmk_px(40), urmk_px(40))
-        hover_background urmk_pill(urmk_colour('hover'), urmk_px(20))
+        hover_background urmk_pill(urmk_colour('hover'), urmk_px(URMK_SHEET_RADII['icon-hover']))
         tooltip u'%s' % tip
         action action
         add urmk_word(icon, style='urmk_icon', color=urmk_colour(lit if on else ('ink' if live else 'disabled')), align=(0.5, 0.5))
@@ -256,8 +256,8 @@ screen urmi_sheet_body(name, flag, kind, room):
                     $ _urmsW, _urmsN, _urmsLit, _urmsI, _urmsV = _urmsSide
                     button:
                         style 'urmk_button'
-                        background urmk_pill(urmk_colour('accent' if _urmsLit else 'plain-bg'), urmk_px(14))
-                        hover_background urmk_pill(urmk_colour('accent' if _urmsLit else 'hover'), urmk_px(14))
+                        background urmk_pill(urmk_colour('accent' if _urmsLit else 'plain-bg'), urmk_px(URMK_SHEET_RADII['button']))
+                        hover_background urmk_pill(urmk_colour('accent' if _urmsLit else 'hover'), urmk_px(URMK_SHEET_RADII['button']))
                         padding (urmk_px(16), urmk_px(8))
                         action (Function(urmi_preview_set, name, _urmsV) if urmi_settable(name, flag, _urmsV) else Function(urmi_open_page, name, _urmsI))
                         vbox:
@@ -291,14 +291,14 @@ screen urmi_sheet_body(name, flag, kind, room):
 screen urmi_value_box(words, action, looking):
     button:
         style 'urmk_button'
-        background urmk_pill(urmk_colour('accent' if looking else 'surface-2'), urmk_px(14))
-        hover_background urmk_pill(urmk_colour('accent' if looking else 'line'), urmk_px(14))
+        background urmk_pill(urmk_colour('accent' if looking else 'surface-2'), urmk_px(URMK_SHEET_RADII['button']))
+        hover_background urmk_pill(urmk_colour('accent' if looking else 'line'), urmk_px(URMK_SHEET_RADII['button']))
         padding (urmk_px(2), urmk_px(2))
         yalign 0.5
         action action
         frame:
             style 'urmk_frame'
-            background urmk_pill(urmk_colour('surface' if looking else 'surface-2'), urmk_px(12))
+            background urmk_pill(urmk_colour('surface' if looking else 'surface-2'), urmk_px(URMK_SHEET_RADII['face']))
             xminimum urmk_px(84)
             ysize urmk_px(72)
             xpadding urmk_px(16)
@@ -314,13 +314,13 @@ screen urmi_box(name, kind, room):
             spacing urmk_px(8)
             frame:
                 style 'urmk_frame'
-                background urmk_pill(urmk_colour('accent'), urmk_px(14))
+                background urmk_pill(urmk_colour('accent'), urmk_px(URMK_SHEET_RADII['button']))
                 xsize max(1, room - (urmk_px(112) if kind in ('int', 'float') else 0))
                 ysize urmk_px(64)
                 padding (urmk_px(2), urmk_px(2))
                 frame:
                     style 'urmk_frame'
-                    background urmk_pill(urmk_colour('surface'), urmk_px(12))
+                    background urmk_pill(urmk_colour('surface'), urmk_px(URMK_SHEET_RADII['face']))
                     xfill True
                     yfill True
                     xpadding urmk_px(18)
@@ -364,14 +364,14 @@ screen urmi_ladder(name, ladder, room):
         ysize _urmsH
         frame:
             style 'urmk_frame'
-            background urmk_pill(urmk_colour('line'), urmk_px(2))
+            background urmk_pill(urmk_colour('line'), urmk_px(URMK_SHEET_RADII['meter']))
             xpos (_urmsK // 2 - urmk_px(2))
             ypos _urmsTrack[0]
             xysize (urmk_px(4), _urmsTrack[1] - _urmsTrack[0])
         if _urmsKnob[1] != _urmsKnob[2]:
             frame:
                 style 'urmk_frame'
-                background urmk_pill(urmk_colour('accent-ink'), urmk_px(2))
+                background urmk_pill(urmk_colour('accent-ink'), urmk_px(URMK_SHEET_RADII['meter']))
                 xpos (_urmsK // 2 - urmk_px(2))
                 ypos min(_urmsKnob[1], _urmsKnob[2])
                 xysize (urmk_px(4), abs(_urmsKnob[1] - _urmsKnob[2]))
@@ -381,7 +381,7 @@ screen urmi_ladder(name, ladder, room):
             $ _urmsWordsW = _urmsWidth - _urmsK - urmk_px(8) * 3 - _urmsNumW - urmk_px(12) - (urmk_px(32) if _urmsAhead else 0) - (urmk_text_width(u'\ue5cc', 'urmk_icon') + urmk_px(8) if _urmsR is not None else 0)
             button:
                 style 'urmk_button'
-                hover_background urmk_pill(urmk_colour('hover'), urmk_px(10))
+                hover_background urmk_pill(urmk_colour('hover'), urmk_px(URMK_SHEET_RADII['rung-hover']))
                 xpos (_urmsK + urmk_px(8))
                 ypos _urmsY
                 yanchor 0.5

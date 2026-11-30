@@ -129,7 +129,7 @@
                 # Too long for a row even alone: its words run over several
                 # lines, and the row is as high as that makes it.
                 pad = s(_URMM_CHIP_PAD[0])
-                w, h = _urmm_text(words, 16, s, max(1, room - 2 * pad))
+                w, h = _urmm_text(words, URMK_ROUTE_TEXT['body'], s, max(1, room - 2 * pad))
                 w += 2 * pad
                 h += 2 * s(_URMM_CHIP_PAD[1])
             used += (gap if line else 0) + w
@@ -174,7 +174,7 @@
                     alone.append((kind, tip, None, s(_URMM_LEAD_W), s(_URMM_LEAD_W)))
         if box.more:
             words = "+%d more" % box.more
-            w, h = _urmm_text(words, 15, s)
+            w, h = _urmm_text(words, URMK_ROUTE_TEXT['note'], s)
             alone.append(("more", words, None, w, h))
 
         free = python_list()
@@ -199,7 +199,7 @@
     def _urmm_chip_size(words, s):
         """(width, height) of a chip with these words."""
 
-        w, h = _urmm_text(words, 16, s)
+        w, h = _urmm_text(words, URMK_ROUTE_TEXT['body'], s)
         return w + 2 * s(_URMM_CHIP_PAD[0]), h + 2 * s(_URMM_CHIP_PAD[1])
 
     def _urmm_box_parts(box, s):
@@ -216,14 +216,14 @@
         loud = box.kind in ("here", "merge")
         parts = python_list()
         if box.kind == "here":
-            parts.append(("pill", _urmm_text(u"you are here", 14, s, None, True)[1] + 2 * s(1)))
+            parts.append(("pill", _urmm_text(u"you are here", URMK_ROUTE_TEXT['location'], s, None, True)[1] + 2 * s(1)))
         if box.kind == "here" and getattr(box, "heard", None):
-            parts.append(("title", _urmm_text(box.heard, 19, s, room)[1]))
+            parts.append(("title", _urmm_text(box.heard, URMK_ROUTE_TEXT['card-title'], s, room)[1]))
         elif box.title:
-            high = _urmm_text(box.title, 19, s, room, loud)[1]
+            high = _urmm_text(box.title, URMK_ROUTE_TEXT['card-title'], s, room, loud)[1]
             if box.have:
                 cw, ch = _urmm_chip_size(box.have[0], s)
-                one = _urmm_text(box.title, 19, s, None, loud)
+                one = _urmm_text(box.title, URMK_ROUTE_TEXT['card-title'], s, None, loud)
                 box.have_beside = one[0] + s(_URMM_CELL_GAP) + cw <= room
                 if box.have_beside:
                     parts.append(("title", max(one[1], ch)))
@@ -233,16 +233,16 @@
             else:
                 parts.append(("title", high))
         if box.sub:
-            parts.append(("sub", _urmm_text(box.sub, 15, s, room)[1]))
+            parts.append(("sub", _urmm_text(box.sub, URMK_ROUTE_TEXT['note'], s, room)[1]))
         if box.rows:
             high = s(_URMM_ROW_GAP) * (len(box.rows) - 1)
             for row in box.rows:
                 high += row[3]
             parts.append(("rows", high))
         if box.note and box.note_tone:
-            parts.append(("note", _urmm_text(box.note, 16, s, None, True)[1] + 2 * s(_URMM_CHIP_PAD[1])))
+            parts.append(("note", _urmm_text(box.note, URMK_ROUTE_TEXT['body'], s, None, True)[1] + 2 * s(_URMM_CHIP_PAD[1])))
         elif box.note:
-            parts.append(("note", _urmm_text(box.note, 15, s, room)[1]))
+            parts.append(("note", _urmm_text(box.note, URMK_ROUTE_TEXT['note'], s, room)[1]))
         return parts
 
     def _urmm_box_h(box, s):

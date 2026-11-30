@@ -2,8 +2,11 @@ init 999 python:
 
     # The build copies this version to the first lines of MRM_Install.bat.
     # Keep this in sync with the stable release tag.
-    URMU_VERSION = "1.1.6"
+    URMU_VERSION = "1.1.7"
     _URMU_NOTES = {
+        "1.1.7": ("v1.1.7", "Adjust glass opacity in Look and toggle clickable spot pins from Quick access "
+                   "when spots are available. One theme profile controls MRM's look, with Soft grey frost "
+                   "as the default. The Route map legend wraps to keep the title clear."),
         "1.1.6": ("v1.1.6", "Rounder frosted cards wrap long text in less space, "
                    "and Story line moves more smoothly and shows more routes."),
         "1.1.5": ("v1.1.5", "Story line shows the route you took, where paths split and rejoin, "

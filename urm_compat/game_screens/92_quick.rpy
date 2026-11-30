@@ -19,19 +19,22 @@ screen urmq_tray():
             padding (_urmqE, _urmqE)
             frame:
                 style 'urmk_frame'
-                background urmk_pill(urmk_colour('glass'), _urmqH // 2 - _urmqE)
+                background urmk_glass_pill(_urmqH // 2 - _urmqE)
                 yfill True
                 padding (urmq_px('pad') - _urmqE, urmq_px('pad') - _urmqE)
                 hbox:
                     spacing urmq_px('space')
                     if _urmqCoverage:
                         use urmq_coverage_slot(_urmqCoverage, _urmqLayout, bool(_urmqB))
-                    for _urmqN, _urmqI, _urmqL, _urmqA, _urmqR in _urmqB:
+                    for _urmqRow index _urmqRow[0] in _urmqB:
+                        $ _urmqN, _urmqI, _urmqL, _urmqA, _urmqR = _urmqRow
                         use urmq_one(_urmqN, _urmqI, _urmqL, _urmqA, _urmqR)
         # a middle click on a button of the tray is taken here (92_quick),
         # inside fixed: after frame: so hovering adds no vbox child or gap
         if urmq_pointed():
             key 'mouseup_2' action Function(urmq_middle)
+        if any(button[0] == 'spot_pins' for button in _urmqB):
+            add _URMQPinInput()
         $ _urmqT = urmq_tip()
         if _urmqT:
             $ _urmqTX, _urmqTXA, _urmqTXO, _urmqTY, _urmqTYA, _urmqTYO, _urmqTW = urmq_tip_place(_urmqT, len(_urmqB), _urmqLayout[0] if _urmqLayout else 0)
@@ -88,6 +91,7 @@ screen urmq_coverage_slot(words, layout, divider):
 screen urmq_one(name, icon, lit, action, right):
     $ _urmqS = urmq_px('button')
     $ _urmqLW, _urmqLH = URMQ['lit']
+    $ _urmqPinWords = _urm_quick_toggle(name).tip() if name == 'spot_pins' else None
     button:
         style 'urmk_button'
         xysize (_urmqS, _urmqS)
@@ -97,13 +101,27 @@ screen urmq_one(name, icon, lit, action, right):
         if name == 'story_line':
             tooltip urmk_tip_words(URMK_STORY_WORDS)
             alt URMK_STORY_WORDS
+        if _urmqPinWords:
+            tooltip urmk_tip_words(_urmqPinWords)
+            alt _urmqPinWords
         hovered Function(urmq_redraw)
         unhovered Function(urmq_redraw)
-        text icon style 'urmk_icon' size urmq_px('icon') color urmk_colour('accent-ink' if lit else 'ink-muted') hover_color urmk_colour('accent-ink' if lit else 'ink') align (0.5, 0.5)
-        if lit:
-            frame:
-                style 'urmk_frame'
-                background urmk_pill(urmk_colour('accent-ink'), max(1, urmk_px(_urmqLH)) // 2)
-                xysize (urmk_px(_urmqLW), max(1, urmk_px(_urmqLH)))
-                xalign 0.5
-                yalign 1.0
+        if name == 'spot_pins':
+            $ _urmqPinBadge = urmk_px(URMK_QUICK_PIN_BADGE * urmk_look.text)
+            fixed:
+                xysize (_urmqS, _urmqS)
+                frame:
+                    style 'urmk_frame'
+                    background urmk_pill(urmk_colour('quick-pins-shown' if lit else 'quick-pins-hidden'), _urmqPinBadge // 2)
+                    xysize (_urmqPinBadge, _urmqPinBadge)
+                    align (0.5, 0.5)
+                add urmk_word(icon, style='urmk_icon', size=urmq_px('icon'), color=urmk_colour('quick-pins-ink'), align=(0.5, 0.5))
+        else:
+            add urmk_word(icon, style='urmk_icon', size=urmq_px('icon'), color=urmk_colour('accent-ink' if lit else 'ink-muted'), hover_color=urmk_colour('accent-ink' if lit else 'ink'), align=(0.5, 0.5))
+            if lit:
+                frame:
+                    style 'urmk_frame'
+                    background urmk_pill(urmk_colour('accent-ink'), max(1, urmk_px(_urmqLH)) // 2)
+                    xysize (urmk_px(_urmqLW), max(1, urmk_px(_urmqLH)))
+                    xalign 0.5
+                    yalign 1.0

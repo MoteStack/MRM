@@ -2921,25 +2921,17 @@ init 999 python:
 
     # ---- what the screens ask
 
-    # The page's own grounds, all from the kit's colours: (colour, radius
-    # at 1080 lines).
-    _URMCP_GROUNDS = python_dict((
-        ("pill", ("surface-2", 20)), ("pill-on", ("accent", 20)),
-        ("key", ("plain-bg", 8)), ("key-on", ("#0b1a3033", 8)),
-        ("value", ("surface-2", 8)),
-        ("field-on", ("accent", 14)), ("field", ("surface", 12)),
-    ))
-
     def _urmcp_veil(colour):
-        """A colour with the kit's hover veil laid on it (white at .08)."""
+        """A solid or translucent fill with the Search hover tint laid on it."""
 
         r, g, b, a = tuple(renpy.easy.color(URMK_COLOURS.get(colour, colour)))
-        v = 0.08
-        return "#%02x%02x%02x%02x" % (int(round(r + (255 - r) * v)), int(round(g + (255 - g) * v)),
-                                      int(round(b + (255 - b) * v)), max(a, 40))
+        (vr, vg, vb), strength, alpha_floor = URMK_SEARCH_HOVER
+        return "#%02x%02x%02x%02x" % (int(round(r + (vr - r) * strength)),
+                                      int(round(g + (vg - g) * strength)),
+                                      int(round(b + (vb - b) * strength)), max(a, alpha_floor))
 
     def urmcp_ground(kind, hover=False):
-        colour, radius = _URMCP_GROUNDS[kind]
+        colour, radius = URMK_SEARCH_GROUNDS[kind]
         colour = URMK_COLOURS.get(colour, colour)
         if hover:
             colour = _urmcp_veil(colour)

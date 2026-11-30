@@ -95,7 +95,7 @@ screen urmh_badge(status):
             if status.count is not None:
                 add urmk_word(status.count, style='urmk_s_medium', color=_urmhI, align=(0.5, 0.5))
             else:
-                add urmk_word(status.icon, style='urmk_icon', color=_urmhI, size=urmk_px(16 * urmk_look.text), align=(0.5, 0.5))
+                add urmk_word(status.icon, style='urmk_icon', color=_urmhI, size=urmk_px(URMK_UI_ICON_SIZE['hub-badge'] * urmk_look.text), align=(0.5, 0.5))
 
 # What pointing at the button says, beside it toward the free side.
 screen urmh_tip(words):
@@ -181,6 +181,7 @@ screen urmh_settings():
                 else:
                     button:
                         style 'urmk_button'
+                        key_events (_urmhS.section == 'look')
                         xfill True
                         left_padding urmk_px(_urmhPad[0])
                         right_padding urmk_px(_urmhPad[0])
@@ -201,7 +202,8 @@ screen urmh_settings_body(section, width, custom=None):
         elif _urm_section_scroll(section):
             viewport:
                 id ('urmh_rows_' + section)
-                xsize urmk_px(width)
+                # Let Large Look rows use the side padding before clipping.
+                xsize urmk_px(width + (32 if section == 'look' and urmk_look.text > 1.0 else 0))
                 yfill False
                 ymaximum max(1, config.screen_height - urmk_px(264))
                 # Side-by-side rows need the child's full natural height for the native scroll range.
@@ -292,14 +294,19 @@ screen urmh_row_lines(view, width=None):
 
 screen urmh_percent(view, value, all_games):
     $ _urmhHeld = all_games and view.own
+    $ _urmhAdj = urmh_percent_adjustment(view.name, value, all_games)
     bar:
         id (view.name, all_games)
         style 'default'
-        adjustment urmh_percent_adjustment(view.name, value, all_games)
+        adjustment _urmhAdj
         xysize (urmk_px(180), urmk_px(16))
         yalign 0.5
         left_bar Solid(urmk_colour('ink-muted' if _urmhHeld else 'accent'))
         right_bar Solid(urmk_colour('divider'))
         thumb Solid(urmk_colour('ink'), xysize=(urmk_px(6), urmk_px(16)))
         thumb_offset urmk_px(3)
-    add urmk_word('%d%%' % value, style='urmk_s', xsize=urmk_px(44), yalign=0.5)
+        right_gutter (max(1, style.default.aft_gutter) if isinstance(_urmhAdj, _URMHReleaseAdjustment) else style.default.aft_gutter)
+    if isinstance(_urmhAdj, _URMHReleaseAdjustment):
+        add _URMHPercentReadout(_urmhAdj, view.percent[0], yalign=0.5)
+    else:
+        add urmk_word('%d%%' % value, style='urmk_s', xsize=urmk_px(44), yalign=0.5)

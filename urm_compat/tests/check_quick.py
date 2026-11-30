@@ -35,9 +35,226 @@ sys.path.insert(0, HERE)
 import prop_probes  # noqa  (shared 1-boot-per-prop runner)
 
 PROBE_CODE = u'''
+screen probe_quick_spots(shift=0):
+    imagebutton:
+        pos (320 + shift, 360)
+        idle Solid('#36546a', xysize=(130, 90))
+        action Function(_qa_hit)
+
 init 1999 python:
     _qa_last = []
     _qa_boxes = []    # (button, x, y, w, h) of every button drawn
+    _qa_hits = []
+
+    def _qa_hit():
+        _qa_hits.append(True)
+
+    def _qa_pins(check, pic):
+        """Render the game and the hub together before the native focus pass."""
+        from math import ceil
+        import pygame_sdl2 as pygame
+        W, H = config.screen_width, config.screen_height
+        focus = renpy.display.focus
+        old_pos = _urm_setting_at('urmcHubPos', True)
+        old_global = _urm_setting_at('urmcQuickPins', True)
+        old_skip = config.skipping
+
+        def screen(name, scope=None):
+            sd = renpy.display.screen.ScreenDisplayable(
+                renpy.display.screen.get_screen_variant(name), name, 'screens', scope={'_kwargs': scope or {}})
+            sd.update()
+            sd.visit_all(lambda d: d.per_interact())
+            return sd
+
+        def frame(spot=None, ground='#263f50', picture=None):
+            root = renpy.display.layout.Fixed()
+            root.add(renpy.display.imagelike.Solid(ground))
+            if spot is not None:
+                root.add(screen('probe_quick_spots', {'shift': spot}))
+            root.add(screen('urmh_button_in_game'))
+            root.add(_urmpin_view)
+            renpy.display.render.process_redraws()
+            rv = renpy.display.render.render_screen(root, W, H)
+            focus.take_focuses()
+            if picture:
+                surf = pygame.Surface((W, H), pygame.SRCALPHA)
+                surf.fill((0, 0, 0, 255))
+                renpy.display.swdraw.draw(surf, None, rv, 0, 0, True)
+                pygame.image.save(surf, picture)
+            tray = [f for f in focus.focus_list if getattr(f.widget, 'alternate', None) is not None]
+            return root, tray
+
+        def point(box):
+            x, y = int(box.x + box.w / 2), int(box.y + box.h / 2)
+            focus.mouse_handler(None, x, y)
+            return x, y
+
+        def event_at(root, kind, pos, **fields):
+            ev = pygame.event.Event(kind, pos=pos, mod=0, repeat=False, **fields)
+            focus.mouse_handler(ev, *pos)
+            try:
+                root.event(ev, pos[0], pos[1], 1.0)
+                focus.key_handler(ev)
+            except renpy.display.core.IgnoreEvent:
+                return True
+            return False
+
+        def pins():
+            return len(_urmpin_view.render(W, H, 0, 0).children)
+
+        def game_box():
+            return next(f for f in focus.focus_list if getattr(f.widget.action, 'callable', None) is _qa_hit)
+
+        opts = ('urmcQuick', 'urmcQuickAuto', 'urmcQuickSkip', 'urmcQuickUnseen', 'urmcQuickMenu', 'urmcQuickSettings',
+                'urmcQuickStory', 'urmcQuickCoverage', 'urmcQuickPins')
+        restore = [(key, _urm_setting_at(key, False)) for key in opts]
+        try:
+            # The software draw stand-in has no physical mouse. Each event
+            # carries the virtual pointer coordinates passed to the engine.
+            renpy.display.draw.mouse_event = lambda ev: ev.pos
+            for key in opts[:-1]:
+                _urm_setting_set(key, False, False)
+            _urm_setting_set('urmcQuick', True, False)
+            frame(0)
+            _root, tray = frame(0)
+            check('spot pins draw by default without an extra Quick access button',
+                  not tray and pins() == 1)
+            if 'urmcQuickPins' not in _urm_settings_st.defaults:
+                check('settings can offer a clickable spot pins button', False, 'setting missing')
+                return
+            _urm_setting_set('urmcQuickPins', False, False)
+            _urm_row_pick('quick_pins', True, True)
+            check('This game overrides All games for the button, and Clear restores inheritance',
+                  _urm_row_view('quick_pins').value is False and _urm_setting('urmcQuickPins') is False)
+            _urm_row_clear('quick_pins')
+            check('Clear inherits the All games choice', _urm_setting('urmcQuickPins') is True)
+            _urm_setting_set('urmcQuickPins', True, False)
+            frame()
+            _root, tray = frame()
+            check('opt-in without clickable spots keeps the tray absent', not tray, repr(tray))
+            old_restart = renpy.restart_interaction
+            restarts = []
+            renpy.restart_interaction = lambda: restarts.append(True)
+            try:
+                frame(0)
+                root, tray = frame(0)
+                frame(45)
+                check('spot availability redraws Quick access once and movement alone keeps it stable',
+                      len(tray) == 1 and restarts == [True] and _urmpin_st.spots[0][0] == 365,
+                      repr((len(tray), len(restarts), _urmpin_st.spots)))
+            finally:
+                renpy.restart_interaction = old_restart
+            if len(tray) != 1:
+                return
+            _urm_setting_set('urmcHubPos', (0.98, 0.95), True)
+            root, tray = frame(0)
+            pos = point(tray[0])
+            check('native focus lands on the pin toggle and reads its Hide hint',
+                  urmq_pointed() == 'spot_pins' and urmq_tip() == 'Hide clickable spot pins', repr((pos, urmq_tip())))
+            root, tray = frame(0, picture=pic('spot_pins_shown_dark'))
+            pos = point(tray[0])
+            input_types = ((pygame.MOUSEBUTTONDOWN, dict(button=3)), (pygame.MOUSEBUTTONUP, dict(button=3)),
+                           (pygame.MOUSEBUTTONDOWN, dict(button=2)), (pygame.MOUSEBUTTONUP, dict(button=2)),
+                           (pygame.MOUSEBUTTONDOWN, dict(button=4)), (pygame.MOUSEBUTTONDOWN, dict(button=5)),
+                           (pygame.MOUSEWHEEL, dict(x=0, y=1)), (pygame.MOUSEWHEEL, dict(x=0, y=-1)))
+            caught = [event_at(root, kind, pos, **fields) for kind, fields in input_types]
+            check('right, middle, and wheel events over the toggle are consumed and keep the pins shown',
+                  all(caught) and pins() == 1, repr(caught))
+
+            spot_pos = point(game_box())
+            event_at(root, pygame.KEYDOWN, spot_pos, key=pygame.K_RIGHT)
+            on_pin = urmq_pointed() == 'spot_pins'
+            caught = [event_at(root, kind, spot_pos, **fields) for kind, fields in reversed(input_types[4:])]
+            check('game gets wheel over game spot after Arrow Right',
+                  on_pin and not any(caught), repr((on_pin, caught)))
+            point(tray[0])
+            event_at(root, pygame.KEYDOWN, pos, key=pygame.K_LEFT)
+            off_pin = focus.get_focused() is game_box().widget
+            caught = [event_at(root, kind, pos, **fields) for kind, fields in reversed(input_types[4:])]
+            check('game gets no wheel over pin after Arrow Left', off_pin and all(caught), repr((off_pin, caught)))
+
+            for axis, base, size in ((0, tray[0].x, tray[0].w), (1, tray[0].y, tray[0].h)):
+                caught = []
+                for pixel in (base - 1, base, base + size - 1, base + size):
+                    edge = list(pos)
+                    edge[axis] = int(ceil(pixel))
+                    caught.append(event_at(root, pygame.MOUSEWHEEL, tuple(edge), x=0, y=1))
+                check('wheel follows the pin edge within one pixel',
+                      caught == [False, True, True, False], repr((axis, base, caught)))
+
+            point(game_box())
+            event_at(root, pygame.KEYDOWN, spot_pos, key=pygame.K_RIGHT)
+            event_at(root, pygame.KEYDOWN, spot_pos, key=pygame.K_RETURN)
+            hidden = pins() == 0
+            event_at(root, pygame.KEYDOWN, spot_pos, key=pygame.K_RETURN)
+            check('keyboard activation still toggles the focused pins with the pointer elsewhere', hidden and pins() == 1)
+
+            event_at(root, pygame.MOUSEBUTTONDOWN, pos, button=1)
+            hidden = event_at(root, pygame.MOUSEBUTTONUP, pos, button=1)
+            check('a native left click is consumed and removes the rendered pins', hidden and pins() == 0)
+            root, tray = frame(0, picture=pic('spot_pins_hidden_dark'))
+            check('the button keeps its spot and offers Show while pins are hidden',
+                  len(tray) == 1 and point(tray[0]) == pos and urmq_tip() == 'Show clickable spot pins')
+
+            spot_pos = point(game_box())
+            event_at(root, pygame.MOUSEBUTTONDOWN, spot_pos, button=1)
+            event_at(root, pygame.MOUSEBUTTONUP, spot_pos, button=1)
+            check('the game still receives its own native spot click while pins are hidden', len(_qa_hits) == 1)
+            focus.clear_focus()
+            _root, tray = frame()
+            _root, tray = frame(ground='#e4eaf2', picture=pic('spot_pins_no_spots'))
+            check('the toggle leaves the tray when the scene becomes empty', not tray)
+
+            config.skipping = 'slow'
+            frame(80)
+            check('a new spot still stops normal Skip with pins hidden', config.skipping is None and pins() == 0)
+            frame()
+            config.skipping = 'fast'
+            renpy.show_screen('probe_quick_spots', shift=80)
+            try:
+                _urmpin_fast_skipping()
+                slowed = config.skipping
+                frame(80)
+                check('a new spot still stops Skip to next choice with pins hidden',
+                      slowed == 'slow' and config.skipping is None and pins() == 0, repr((slowed, config.skipping)))
+            finally:
+                renpy.game.context().scene_lists.remove('screens', 'probe_quick_spots')
+
+            root, tray = frame(80, ground='#e4eaf2')
+            pos = point(tray[0])
+            check('pins stay hidden in the next scene and remain one click from restoration',
+                  pins() == 0 and urmq_tip() == 'Show clickable spot pins')
+            if pic('spot_pins_hidden_bright'):
+                root, tray = frame(80, ground='#e4eaf2', picture=pic('spot_pins_hidden_bright'))
+                pos = point(tray[0])
+            event_at(root, pygame.MOUSEBUTTONDOWN, pos, button=1)
+            restored = event_at(root, pygame.MOUSEBUTTONUP, pos, button=1)
+            _root, tray = frame(80, ground='#e4eaf2', picture=pic('spot_pins_shown_bright'))
+            check('restoring repaints the pins over the current scene', restored and pins() == 1 and len(tray) == 1)
+            if pic('spot_pins_pair_shown'):
+                _urm_setting_set('urmcQuickAuto', True, False)
+                _urm_setting_set('urmcQuickSkip', True, False)
+                focus.clear_focus()
+                frame(0)
+                root, tray = frame(0, picture=pic('spot_pins_pair_shown'))
+                pos = point(tray[-1])
+                event_at(root, pygame.MOUSEBUTTONDOWN, pos, button=1)
+                event_at(root, pygame.MOUSEBUTTONUP, pos, button=1)
+                focus.clear_focus()
+                root, tray = frame(0, picture=pic('spot_pins_pair_hidden'))
+                pos = point(tray[-1])
+                event_at(root, pygame.MOUSEBUTTONDOWN, pos, button=1)
+                event_at(root, pygame.MOUSEBUTTONUP, pos, button=1)
+        finally:
+            del renpy.display.draw.mouse_event
+            del _qa_hits[:]
+            focus.clear_focus()
+            config.skipping = old_skip
+            _urm_setting_set('urmcHubPos', old_pos, True)
+            _urm_setting_set('urmcQuickPins', old_global, True)
+            for key, value in restore:
+                _urm_setting_set(key, value, False)
+            frame()
 
     def _qa_screen(name, picture=None):
         """The screen laid out and rendered by the engine: [(words, x, y,
@@ -130,7 +347,7 @@ init 1999 python:
                                                     ("Show session count", False), ("Auto", False),
                                                     ("Skip", False), ("Skip unseen text", False),
                                                     ("Menu", False), ("Story line", False),
-                                                    ("Settings", False)], repr((sec, rows)))
+                                                    ("Settings", False), ("Clickable spot pins", False)], repr((sec, rows)))
             shared = _urm_setting_at("urmcQuick", True)
             _urm_open("quick")
             check("the switch turns it on for this game and keeps the shared value",
@@ -334,6 +551,8 @@ init 1999 python:
             check("the settings window's Quick access tab: seven rows, This game and All games on each",
                   words.count(u"This game") == 7 and words.count(u"All games") == 7
                   and u"Quick access buttons" in words and u"Menu" in words, repr(words))
+            says['now'] = None
+            _qa_pins(check, pic)
             before = [row[0] for row in urmq_buttons()]
             check("the new shortcuts start out hidden", before == ["auto", "skip", "unseen"], repr(before))
             _urm_setting_set("urmcQuickStory", True)

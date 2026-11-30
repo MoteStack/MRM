@@ -1,6 +1,6 @@
 screen urmrn_settings(width):
     $ _urmrnSt = urmrn_state()
-    $ _urmrnGap = 24
+    $ _urmrnGap = URMK_GAPS['column']
     $ _urmrnList = 316
     $ _urmrnForm = width - _urmrnList - _urmrnGap
     $ _urmrnSample = urmrn_preview()
@@ -19,7 +19,7 @@ screen urmrn_settings(width):
                         use urmk_button(_urmrn_esc(_urmrnName), Function(urmrn_edit, _urmrnName), 'plain', 'small')
             use urmrn_field('New name', _urmrnSt, 'target', _urmrnForm)
             null height urmk_px(9)
-            add urmk_word('Preview', style='urmk_m_medium', size=urmk_px(25 * urmk_look.text), color=urmk_colour('ink'))
+            add urmk_word('Preview', style='urmk_m_medium', size=urmk_px(URMK_RENAMER_TEXT['preview'] * urmk_look.text), color=urmk_colour('ink'))
             if _urmrnSample:
                 use urmrn_example('Speaker', _urmrnSample, _urmrnForm, 'accent-ink')
                 use urmrn_example('Dialogue', u'%s left a light on.' % _urmrnSample, _urmrnForm)
@@ -31,13 +31,13 @@ screen urmrn_settings(width):
             use urmk_divider(0, 0)
             hbox:
                 xalign 1.0
-                spacing urmk_px(8)
+                spacing urmk_px(URMK_GAPS['inline'])
                 use urmk_button('Cancel', Function(urmrn_cancel), 'plain', 'small')
                 use urmk_button('Rename', Function(urmrn_put) if _urmrnIssue is None else None, 'main', 'small')
         vbox:
             xsize urmk_px(_urmrnList)
             spacing urmk_px(12)
-            add urmk_word('Renamed in this game', style='urmk_m_medium', size=urmk_px(23 * urmk_look.text), color=urmk_colour('ink'))
+            add urmk_word('Renamed in this game', style='urmk_m_medium', size=urmk_px(URMK_RENAMER_TEXT['list'] * urmk_look.text), color=urmk_colour('ink'))
             $ _urmrnRows = urmrn_list()
             if _urmrnRows:
                 $ _urmrnStart = _urmrnSt.page * URMRN_PAGE
@@ -45,22 +45,22 @@ screen urmrn_settings(width):
                     $ _urmrnOld, _urmrnNew = _urmrnPair
                     use urmk_window('card', xa=0.0, width=_urmrnList, pad=(10, 8)):
                         vbox:
-                            spacing urmk_px(4)
-                            add urmk_word(_urmrn_esc(u'%s to %s' % (_urmrnOld, _urmrnNew)), style='urmk_s', size=urmk_px(21 * urmk_look.text), color=urmk_colour('ink'))
+                            spacing urmk_px(URMK_GAPS['tight'])
+                            add urmk_word(_urmrn_esc(u'%s to %s' % (_urmrnOld, _urmrnNew)), style='urmk_s', size=urmk_px(URMK_RENAMER_TEXT['record'] * urmk_look.text), color=urmk_colour('ink'))
                             hbox:
-                                spacing urmk_px(4)
+                                spacing urmk_px(URMK_GAPS['tight'])
                                 use urmk_button('Edit', Function(urmrn_edit, _urmrnOld, _urmrnNew), 'plain', 'small')
                                 use urmk_button('Restore', Function(urmrn_restore, _urmrnOld), 'quiet', 'small')
                 if len(_urmrnRows) > URMRN_PAGE:
                     hbox:
-                        spacing urmk_px(4)
+                        spacing urmk_px(URMK_GAPS['tight'])
                         use urmk_button('Previous', Function(urmrn_page, -1) if _urmrnStart else None, 'quiet', 'small')
                         use urmk_button('Next', Function(urmrn_page, 1) if _urmrnStart + URMRN_PAGE < len(_urmrnRows) else None, 'quiet', 'small')
             else:
                 add urmk_word('No names changed yet', style='urmk_s', color=urmk_colour('ink-muted'))
 
 screen urmrn_example(label, words, width, tone='ink'):
-    $ _urmrnSize = urmk_px(23 * urmk_look.text)
+    $ _urmrnSize = urmk_px(URMK_RENAMER_TEXT['example'] * urmk_look.text)
     hbox:
         spacing urmk_px(12)
         fixed:
@@ -72,12 +72,12 @@ screen urmrn_field(label, state, name, width):
     $ _urmrnValue = FieldInputValue(state, name, default=(name == 'source'), returnable=False)
     vbox:
         spacing urmk_px(5)
-        add urmk_word(label, style='urmk_s', size=urmk_px(20 * urmk_look.text), color=urmk_colour('ink-muted'))
+        add urmk_word(label, style='urmk_s', size=urmk_px(URMK_RENAMER_TEXT['field-label'] * urmk_look.text), color=urmk_colour('ink-muted'))
         frame:
             style 'urmk_frame'
             xsize urmk_px(width)
             ysize urmk_px(45)
-            background urmk_pill(urmk_colour('surface'), urmk_px(7))
+            background urmk_pill(urmk_colour('surface'), urmk_px(URMK_RENAMER_RADIUS))
             padding (urmk_px(10), urmk_px(5))
             fixed:
                 button:
@@ -85,4 +85,4 @@ screen urmrn_field(label, state, name, width):
                     xfill True
                     yfill True
                     action _urmrnValue.Enable()
-                input id name value _urmrnValue length 56 style 'urmk_m' size urmk_px(23 * urmk_look.text) color urmk_colour('ink') pixel_width urmk_px(width - 25) yalign .5
+                input id name value _urmrnValue length 56 style 'urmk_m' size urmk_px(URMK_RENAMER_TEXT['field-entry'] * urmk_look.text) color urmk_colour('ink') pixel_width urmk_px(width - 25) yalign .5

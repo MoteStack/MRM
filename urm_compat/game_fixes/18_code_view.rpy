@@ -13,26 +13,6 @@ init 999 python:
 
     import re as _urmk_code_re
 
-    # The code's colours, on its opaque ground: one per kind of word, softened
-    # for our panels (the user's 3a). None of them is a tone: they say what a
-    # word is, never good or bad.
-    URMK_CODE_COLOURS = python_dict((
-        ("ground", "#edf0f4"),
-        ("keyword", "#881c4d"),    # a statement or Python keyword, $
-        ("string", "#843c22"),
-        ("name", "#163f7a"),       # a name: a value, a speaker, an image
-        ("call", "#6c4700"),       # a label jumped to, a function called
-        ("number", "#275724"),     # a number, True, False, None
-        ("op", "#303a46"),         # the signs between words
-        ("comment", "#425661"),
-        ("gutter", "#4f5863"),     # the line numbers
-        ("mark", "#c5dcff"),     # a marked line's ground
-        ("bar", "#24384a38"),      # a scrollbar's track
-        ("thumb", "#344b68a6"),    # and its thumb
-    ))
-    URMK_CODE_FONT = "urmplus/fonts/RobotoMono.ttf"
-    URMK_CODE_SIZE = (16, 28)      # the code's words and line, at 1080 lines
-    URMK_CODE_WIDTH = 860          # the panel, at 1080 lines
     URMK_CODE_SIDE = 64            # what Shift + wheel moves, at 1080 lines
 
     _URMK_CODE_KEYWORDS = frozenset((
@@ -112,7 +92,7 @@ init 999 python:
     style.urmk_code = Style("urmk_text")
     style.urmk_code.font = URMK_CODE_FONT
     style.urmk_code.size = urmk_px(URMK_CODE_SIZE[0])
-    style.urmk_code.line_spacing = max(0, urmk_px(URMK_CODE_SIZE[1]) - urmk_px(URMK_CODE_SIZE[0]) - urmk_px(5))
+    style.urmk_code.line_spacing = max(0, urmk_px(URMK_CODE_SIZE[1]) - urmk_px(URMK_CODE_SIZE[0]) - urmk_px(URMK_CODE_SHAPE["line-spacing-adjustment"]))
 
     def urmk_code_mark():
         """A marked line's ground: the accent's edge, 3 wide, on a faint
@@ -120,7 +100,7 @@ init 999 python:
 
         found = urmk_look.made.get("code_mark")
         if found is None:
-            edge = urmk_px(3)
+            edge = urmk_px(URMK_CODE_SHAPE["marked-edge"])
             box = Fixed(Solid(URMK_COLOURS["accent-ink"], xysize=(edge, 4)),
                         Solid(URMK_CODE_COLOURS["mark"], xpos=edge, xysize=(4, 4)),
                         xysize=(edge + 4, 4))

@@ -12,53 +12,13 @@ init 999 python:
     _URMNM_MAIN_Y = 290
     _URMNM_WORLD_TOP = 46
     _URMNM_WORLD_FOOT = 63
-    _URMNM_CANVAS_TRACKS = {
-        "taken": ("#006953", 3), "ahead": ("#486375", 2),
-        "unknown": ("#536168", 2), "gap": ("#96A8AA", 1),
-    }
-    _URMNM_CANVAS_MARKS = {
-        "check": (("#774705", 8),),
-        "here": (("#185499", 11), ("#EDF6FF", 9), ("#185499", 5)),
-        "unknown": (("#536168", 5), ("#EEF2EF", 3)),
-        "focus": (("#805412", 15),),
-        "entry": (("#006953", 5),),
-        "end": (("#486375", 4),),
-    }
-    _URMNM_CANVAS_TEXT = {
-        "header": ("#152F3A", None, 21, True),
-        "context": ("#415861", None, 14, True),
-        "visit": ("#185499", None, 14, True),
-        "title": ("#152F3A", None, 17, True),
-        "body": ("#152F3A", None, 15, False),
-        "note": ("#415861", None, 14, False),
-        "ordinal": ("#415861", None, 13, True),
-        "label": ("#152F3A", None, 14, True),
-        "operator": ("#774705", None, 14, True),
-        "rule": ("#774705", None, 15, True),
-        "variable": ("#075971", None, 15, True),
-        "current": ("#39458B", None, 15, False),
-        "arrow": ("#415861", None, 14, True),
-        "target": ("#144F82", None, 15, True),
-        "met": ("#075B40", "#B5E2CC", 13, True),
-        "unmet": ("#932F42", "#F5C0C9", 13, True),
-        "loss": ("#932F42", "#F5C0C9", 14, True),
-        "gain": ("#075B40", "#B5E2CC", 14, True),
-        "set": ("#623486", "#E8D7F2", 14, True),
-        "hidden": ("#536168", "#DCE2E2", 13, True),
-        "lines": ("#144F82", "#D5E8F8", 12, True),
-        "lines-key": ("#144F82", "#D5E8F8", 11, True),
-        "key": ("#152F3A", None, 12, True),
-        "key-variable": ("#075971", None, 12, True),
-        "key-current": ("#39458B", None, 12, True),
-        "key-forecast": ("#075B40", None, 12, True),
-    }
     def _urmnm_canvas_font(words, role, scale, pointed=False):
         cache = _urm_kept("story line words", python_dict)
         generation = _urmk_word_gen()
         if cache.get(None) != generation or len(cache) > 2000:
             cache.clear()
             cache[None] = generation
-        ink, _fill, size, bold = _URMNM_CANVAS_TEXT[role]
+        ink, _fill, size, bold = URMK_STORY_TEXT[role]
         face = "bold" if bold else "regular"
         if role in ("lines", "lines-key"):
             font = _urmn_host_face(face)
@@ -70,7 +30,7 @@ init 999 python:
         found = cache.get(key)
         if found is None:
             word = urmk_word(urmnm_esc_text(words), style="urmk_s", font=font, size=size,
-                             color="#095B8B" if pointed else ink, underline=link,
+                             color=urmk_colour("story-link-hover") if pointed else ink, underline=link,
                              min_width=0, line_leading=0, line_spacing=0, hinting="none")
             width, height = word.size()
             baseline = getattr(word.get_layout(), "baseline", size)
@@ -118,7 +78,7 @@ init 999 python:
             if role == "arrow":
                 return 13
             _d, width, _h, _baseline = _urmnm_canvas_font(words, role, self.scale)
-            extra = 9 if role == "lines" else 8 if role == "lines-key" else 12 if _URMNM_CANVAS_TEXT[role][1] else 0
+            extra = 9 if role == "lines" else 8 if role == "lines-key" else 12 if URMK_STORY_TEXT[role][1] else 0
             return float(width) / self.scale + extra
 
         def label(self, words, x, baseline, role="body", anchor=0, action=None):
@@ -444,7 +404,7 @@ init 999 python:
             points = tuple((int(round((left + x * vx) * scale)),
                             int(round((top + (y - _URMNM_WORLD_TOP) * vy) * scale)))
                            for x, y in (a, b))
-            projected[points] = index, points, _URMNM_CANVAS_TRACKS[kind][0]
+            projected[points] = index, points, URMK_STORY_TRACKS[kind][0]
             yield None
         layout.overview_edges = tuple(sorted(projected.values()))
         yield _URMSGDone(layout)
@@ -458,11 +418,18 @@ init 999 python:
             # Rasterize only this small reusable shape in native code. Keep
             # the RGB constant even at zero alpha so the edge stays clean.
             samples = 4
-            ink = _urmk_rgba(color)[:3]
+            ink = _urmk_rgba(color)
             pixels = renpy.display.pgrender.surface((width * samples, height * samples), True)
-            pixels.fill(ink + (0,))
-            paint(pixels, ink, samples)
+            pixels.fill(ink[:3] + (0,))
+            paint(pixels, ink[:3] + (255,), samples)
             mask = renpy.display.scale.smoothscale(pixels, (width, height))
+            if ink[3] != 255:
+                # Apply the profile alpha to this small cached coverage mask.
+                rgb, alpha = ink[:3], ink[3]
+                for y in range(height):
+                    for x in range(width):
+                        covered = mask.get_at((x, y))[3]
+                        mask.set_at((x, y), rgb + ((covered * alpha + 127) // 255,))
             cache[key] = mask
         return mask
 
@@ -475,7 +442,7 @@ init 999 python:
                 cache.clear()
             def paint(surface, ink, samples):
                 r = radius * samples
-                _urmnm_canvas_events.draw.circle(surface, ink + (255,), (r, r), r)
+                _urmnm_canvas_events.draw.circle(surface, ink, (r, r), r)
             corner = _urmnm_canvas_mask(("corner", color, radius), radius, radius, color, paint)
             flip = _urmnm_canvas_events.transform.flip
             corners = cache[key] = (corner, flip(corner, True, False),
@@ -516,11 +483,11 @@ init 999 python:
             draw = _urmnm_canvas_events.draw
             r = size * samples // 2
             if shape == "diamond":
-                draw.polygon(surface, ink + (255,), ((r, 0), (2 * r, r), (r, 2 * r), (0, r)))
+                draw.polygon(surface, ink, ((r, 0), (2 * r, r), (r, 2 * r), (0, r)))
             else:
-                draw.circle(surface, ink + (255,), (r, r), r)
+                draw.circle(surface, ink, (r, r), r)
                 if band:
-                    draw.circle(surface, ink + (0,), (r, r), r - band * samples)
+                    draw.circle(surface, ink[:3] + (0,), (r, r), r - band * samples)
         return _urmnm_canvas_mask((shape, color, size, band), size, size, color, paint)
 
     def _urmnm_canvas_rail(surface, color, width, a, b):
@@ -531,7 +498,28 @@ init 999 python:
             span = (left, top - pad, right - left + 1, width)
         else:
             span = (left - pad, top, width, bottom - top + 1)
-        surface.fill(_urmk_rgba(color), surface.get_rect().clip(span))
+        ink = _urmk_rgba(color)
+        if not ink[3]:
+            return
+        bounds = surface.get_rect()
+        if ink[3] < 255:
+            # Blend once per rail. The caps overlap its straight span.
+            patch_rect = bounds.clip((left - pad, top - pad, right - left + width, bottom - top + width))
+            if not patch_rect.width or not patch_rect.height:
+                return
+            patch = renpy.display.pgrender.surface(patch_rect.size, True)
+            x, y = patch_rect.topleft
+            patch.fill(ink[:3] + (0,))
+            patch.fill(ink, patch.get_rect().clip((span[0] - x, span[1] - y, span[2], span[3])))
+            if width > 1:
+                cap = _urmnm_canvas_disc(color, width)
+                combine = _urmnm_canvas_events.BLEND_RGBA_MAX
+                patch.blit(cap, (left - pad - x, top - pad - y), special_flags=combine)
+                if left != right or top != bottom:
+                    patch.blit(cap, (right - pad - x, bottom - pad - y), special_flags=combine)
+            surface.blit(patch, patch_rect.topleft)
+            return
+        surface.fill(ink, bounds.clip(span))
         if width == 1:
             return
         cap = _urmnm_canvas_disc(color, width)
@@ -556,14 +544,14 @@ init 999 python:
             for path in paths:
                 centers = tuple((x * samples + samples // 2, y * samples + samples // 2) for x, y in path)
                 for x0, y0 in centers:
-                    draw.circle(mask, ink + (255,), (x0, y0), r)
+                    draw.circle(mask, ink, (x0, y0), r)
                 for (x0, y0), (x1, y1) in zip(centers, centers[1:]):
                     dx, dy = x1 - x0, y1 - y0
                     length = _urmk_math.hypot(dx, dy)
                     if length:
                         nx, ny = int(round(-dy * r / length)), int(round(dx * r / length))
-                        draw.polygon(mask, ink + (255,), ((x0 + nx, y0 + ny), (x1 + nx, y1 + ny),
-                                                         (x1 - nx, y1 - ny), (x0 - nx, y0 - ny)))
+                        draw.polygon(mask, ink, ((x0 + nx, y0 + ny), (x1 + nx, y1 + ny),
+                                                (x1 - nx, y1 - ny), (x0 - nx, y0 - ny)))
         mask = _urmnm_canvas_mask(("stroke", color, width, paths), w, h, color, paint)
         surface.blit(mask, (left, top))
 
@@ -571,6 +559,7 @@ init 999 python:
         def __init__(self, plan, plain, anchor, initial=None):
             super(_URMNMCanvas, self).__init__()
             self.plain = plain
+            self.ground = urmk_colour("surface-2" if plain else "glass")
             self.anchor = anchor
             self.pose = (0.0, 0.0, 1.0)
             self.saved = None
@@ -651,7 +640,7 @@ init 999 python:
             w, h = bounds
             x0, y0 = a[0] * scale - left, a[1] * scale - top
             x1, y1 = b[0] * scale - left, b[1] * scale - top
-            ink, thick = _URMNM_CANVAS_TRACKS[kind]
+            ink, thick = URMK_STORY_TRACKS[kind]
             width = max(1, int(round(thick * scale)))
             if (max(x0, x1) < -width or min(x0, x1) > w + width or
                     max(y0, y1) < -width or min(y0, y1) > h + width):
@@ -661,11 +650,11 @@ init 999 python:
                 return
             horizontal = y0 == y1
             low, high = sorted((x0, x1) if horizontal else (y0, y1))
-            step = max(3., 10 * scale)
+            step = max(3., URMK_STORY_STROKES["dash-step"] * scale)
             limit = w if horizontal else h
             start = low + max(0, int((-width - low) / step)) * step
             while start <= min(high, limit + width):
-                stop = min(start + 6 * scale, high)
+                stop = min(start + URMK_STORY_STROKES["dash-length"] * scale, high)
                 if horizontal:
                     a, b = (start, y0), (stop, y0)
                 else:
@@ -675,9 +664,9 @@ init 999 python:
 
         def mark(self, surface, kind, x, y, scale):
             x, y = int(round(x)), int(round(y))
-            layers = _URMNM_CANVAS_MARKS.get(kind, _URMNM_CANVAS_MARKS["end"])
+            layers = URMK_STORY_MARKS.get(kind, URMK_STORY_MARKS["end"])
             shape = "diamond" if kind == "check" else "circle"
-            band = max(1, int(round(2 * self.scale))) if kind == "focus" else 0
+            band = max(1, int(round(URMK_STORY_STROKES["focus"] * self.scale))) if kind == "focus" else 0
             for color, radius in layers:
                 r = max(1, int(round(radius * scale)))
                 surface.blit(_urmnm_canvas_disc(color, 2 * r + 1, shape, band), (x - r, y - r))
@@ -692,11 +681,13 @@ init 999 python:
                     return
                 x, y = self.world((x, y))
                 w, h = w * scale, h * scale
-                border = 3 if muted else 1
+                border = URMK_STORY_STROKES["forecast-card" if muted else "card"]
                 edge = max(1, int(round(border * scale)))
                 x, y, w, h = (int(round(value)) for value in (x, y, w, h))
-                _urmnm_canvas_rect(render, "#247657" if muted else "#96A8AA", 9, x, y, w, h, scale)
-                _urmnm_canvas_rect(render, "#EEF2EF", 9 - border, x + edge, y + edge,
+                radius = URMK_STORY_RADII["card"]
+                rim = urmk_colour("story-forecast-rim" if muted else "story-card-rim")
+                _urmnm_canvas_rect(render, rim, radius, x, y, w, h, scale)
+                _urmnm_canvas_rect(render, urmk_colour("story-card-fill"), radius - border, x + edge, y + edge,
                                     w - 2 * edge, h - 2 * edge, scale)
             elif self.near((x, y), (x, y), 18 * scale):
                 left, top = self.world((x, y))
@@ -704,7 +695,7 @@ init 999 python:
 
         def word(self, render, words, x, y, role, scale, st, at, pointed=False):
             word, w, h, baseline = _urmnm_canvas_font(words, role, scale, pointed)
-            fill = _URMNM_CANVAS_TEXT[role][1]
+            fill = URMK_STORY_TEXT[role][1]
             pad = 0
             if fill:
                 is_lines = role in ("lines", "lines-key")
@@ -713,7 +704,7 @@ init 999 python:
                 extra = scale * (8 if key else 9 if is_lines else 12)
                 top = y - scale * (12 if key else 13 if is_lines else 15)
                 height = scale * (17 if key else 18 if is_lines else 21)
-                _urmnm_canvas_rect(render, fill, 3 if is_lines else 5, x, top,
+                _urmnm_canvas_rect(render, fill, URMK_STORY_RADII["line-chip" if is_lines else "chip"], x, top,
                                     w + extra, height, scale)
             render.blit(renpy.render(word, max(1, int(w)), max(1, int(h)), st, at),
                         (int(round(x + pad)), int(round(y - baseline))))
@@ -754,13 +745,13 @@ init 999 python:
                     break
                 slots.append((x, inset, advance, mark, words, role))
                 x += advance
-            _urmnm_canvas_rect(root, "#F3F7F7", 6, ox*scale, y*scale, (x-ox+12)*scale, 40*scale, scale)
-            _urmnm_canvas_rect(root, "#E5EDED", 5, (ox+1)*scale, (y+1)*scale, (x-ox+10)*scale, 38*scale, scale)
+            _urmnm_canvas_rect(root, urmk_colour("story-legend-rim"), URMK_STORY_RADII["legend-outer"], ox*scale, y*scale, (x-ox+12)*scale, 40*scale, scale)
+            _urmnm_canvas_rect(root, urmk_colour("story-legend-fill"), URMK_STORY_RADII["legend-inner"], (ox+1)*scale, (y+1)*scale, (x-ox+10)*scale, 38*scale, scale)
             for left, inset, advance, mark, words, role in slots:
                 x, base = left * scale, (y + 26) * scale
                 line_y = int(round((y + 22) * scale))
                 if mark in ("taken", "ahead"):
-                    col, thick = _URMNM_CANVAS_TRACKS[mark]
+                    col, thick = URMK_STORY_TRACKS[mark]
                     width = max(1, int(round(thick * scale)))
                     for start in ((0,) if mark == "taken" else (0, 10)):
                         end = start + (15 if mark == "taken" else 6)
@@ -775,12 +766,12 @@ init 999 python:
                     self.mark(surface, mark, x + (8 if mark == "here" else 6)*scale, line_y,
                               scale * (.96 if mark == "here" else .65 if mark == "check" else 1.))
                 elif mark == "card":
-                    _urmnm_canvas_rect(root, "#96A8AA", 2, x, line_y - 6*scale, 13*scale, 12*scale, scale)
-                    _urmnm_canvas_rect(root, "#EEF2EF", 1, x+scale, line_y - 5*scale, 11*scale, 10*scale, scale)
+                    _urmnm_canvas_rect(root, urmk_colour("story-card-rim"), URMK_STORY_RADII["legend-card-outer"], x, line_y - 6*scale, 13*scale, 12*scale, scale)
+                    _urmnm_canvas_rect(root, urmk_colour("story-card-fill"), URMK_STORY_RADII["legend-card-inner"], x+scale, line_y - 5*scale, 11*scale, 10*scale, scale)
                 elif mark == "forecast":
                     w = (advance - 5) * scale
-                    _urmnm_canvas_rect(root, "#247657", 3, x - 5*scale, base - 14*scale, w, 21*scale, scale)
-                    _urmnm_canvas_rect(root, "#EEF2EF", 2, x - 3*scale, base - 12*scale, w - 4*scale, 17*scale, scale)
+                    _urmnm_canvas_rect(root, urmk_colour("story-forecast-rim"), URMK_STORY_RADII["legend-forecast-outer"], x - 5*scale, base - 14*scale, w, 21*scale, scale)
+                    _urmnm_canvas_rect(root, urmk_colour("story-card-fill"), URMK_STORY_RADII["legend-forecast-inner"], x - 3*scale, base - 12*scale, w - 4*scale, 17*scale, scale)
                 self.word(root, words, x + inset*scale, base, role, scale, st, at)
 
         def overview(self, root, canvas):
@@ -789,24 +780,31 @@ init 999 python:
             x, y, zoom = self.pose
             wi, hi = self.map.width, self.map.height - _URMNM_WORLD_TOP
             vx, vy = 122. / wi, 25. / hi
-            _urmnm_canvas_rect(root, "#F4F8F8", 5, left*scale, top*scale, 135*scale, 32*scale, scale)
-            _urmnm_canvas_rect(root, "#E5EDED", 5, (left+1)*scale, (top+1)*scale, 133*scale, 30*scale, scale)
+            _urmnm_canvas_rect(root, urmk_colour("story-overview-rim"), URMK_STORY_RADII["overview-outer"], left*scale, top*scale, 135*scale, 32*scale, scale)
+            _urmnm_canvas_rect(root, urmk_colour("story-overview-fill"), URMK_STORY_RADII["overview-inner"], (left+1)*scale, (top+1)*scale, 133*scale, 30*scale, scale)
             for _index, (p, q), ink in self.map.overview_edges:
-                canvas.line(ink, p, q, 1)
+                canvas.line(ink, p, q, URMK_STORY_STROKES["overview"])
             box = ((left + 6 + x*vx)*scale, (top + 3 + y*vy)*scale,
                    self.view_w*vx*scale/zoom, (self.view_h - _URMNM_WORLD_TOP - _URMNM_WORLD_FOOT)*vy*scale/zoom)
-            canvas.rect("#185499", tuple(int(round(v)) for v in box), 1)
+            canvas.rect(urmk_colour("story-overview-position"), tuple(int(round(v)) for v in box),
+                        URMK_STORY_STROKES["overview-position"])
             track = (self.view_h - 6) * scale
             thumb = self.view_w / zoom * vx * self.view_w / 122.
             thumb_x = x * self.view_w / wi
-            _urmnm_canvas_rect(root, "#82949C", 2, 0, track, self.view_w*scale, 6*scale, scale)
-            _urmnm_canvas_rect(root, "#D7E2E4", 2, thumb_x*scale, track, thumb*scale, 6*scale, scale)
+            _urmnm_canvas_rect(root, urmk_colour("story-scroll-track"), URMK_STORY_RADII["scrollbar"], 0, track, self.view_w*scale, 6*scale, scale)
+            _urmnm_canvas_rect(root, urmk_colour("story-scroll-thumb"), URMK_STORY_RADII["scrollbar"], thumb_x*scale, track, thumb*scale, 6*scale, scale)
+
+        def per_interact(self):
+            ground = urmk_colour("surface-2" if self.plain else "glass")
+            if ground != self.ground:
+                self.ground = ground
+                renpy.redraw(self, 0)
 
         def render(self, width, height, st, at):
             scale = self.scale
             width, height = config.screen_width, config.screen_height
             root = renpy.Render(width, height)
-            ground = Solid(urmk_colour("surface-2" if self.plain else "glass"))
+            ground = Solid(self.ground)
             root.blit(renpy.render(ground, width, height, st, at), (0, 0))
             wx = int(round(_URMNM_WORLD_TOP*scale))
             world_h = height - wx - int(round(_URMNM_WORLD_FOOT*scale))
@@ -832,8 +830,8 @@ init 999 python:
                     left = int(round(px))
                     right = left + max(2, int(round(13*zoom_scale)) - 1)
                     y = int(round(py - 4*zoom_scale))
-                    color = _URMNM_CANVAS_TEXT[role][0]
-                    _urmnm_canvas_stroke(surface, color, max(1, int(round(zoom_scale))),
+                    color = URMK_STORY_TEXT[role][0]
+                    _urmnm_canvas_stroke(surface, color, max(1, int(round(URMK_STORY_STROKES["arrow"] * zoom_scale))),
                         (((left, y), (right, y)),
                          ((right - rise, y - rise), (right, y), (right - rise, y + rise))))
                     continue
@@ -851,10 +849,10 @@ init 999 python:
             overlay = renpy.Render(width, height)
             chrome = overlay.canvas()
             surface = chrome.get_surface()
-            line_width = max(1, int(round(2 * scale)))
+            line_width = max(1, int(round(URMK_STORY_STROKES["icon"] * scale)))
             story_icon = tuple((int(round(x * scale)), int(round(y * scale)))
                                for x, y in ((15, 24), (19, 20), (23, 22), (30, 15)))
-            _urmnm_canvas_stroke(surface, "#006953", line_width, (story_icon,))
+            _urmnm_canvas_stroke(surface, urmk_colour("story-icon"), line_width, (story_icon,))
             self.word(root, URMK_STORY_WORDS, 38*scale, 28*scale, "header", scale, st, at)
             context = u"Replay" if self.plan.replay else u"Main play"
             if self.plan.note:
@@ -865,19 +863,19 @@ init 999 python:
                 left = self.view_w - 295
                 words = u"\u2039  Back to map"
                 label_width = max(121, self.map.span(words, "context") + 18)
-                _urmnm_canvas_rect(root, "#566E7E", 7, left*scale, 12*scale,
+                _urmnm_canvas_rect(root, urmk_colour("story-back-rim"), URMK_STORY_RADII["back-outer"], left*scale, 12*scale,
                                     label_width*scale, 31*scale, scale)
-                _urmnm_canvas_rect(root, "#F6F6EF", 6, (left+1)*scale, 13*scale,
+                _urmnm_canvas_rect(root, urmk_colour("story-back-fill"), URMK_STORY_RADII["back-inner"], (left+1)*scale, 13*scale,
                                     (label_width-2)*scale, 29*scale, scale)
                 self.word(root, words, (left+9)*scale, 33*scale, "context", scale, st, at,
                           self.pointed == ("back", None))
                 hits.append((("back", None), left*scale, 12*scale, label_width*scale, 31*scale))
             left = self.view_w - 37
-            _urmnm_canvas_rect(root, "#E9F0F1", 6, left*scale, 8*scale, 26*scale, 24*scale, scale)
-            _urmnm_canvas_rect(root, "#D5DFE1", 5, (left+1)*scale, 9*scale, 24*scale, 22*scale, scale)
+            _urmnm_canvas_rect(root, urmk_colour("story-close-rim"), URMK_STORY_RADII["close-outer"], left*scale, 8*scale, 26*scale, 24*scale, scale)
+            _urmnm_canvas_rect(root, urmk_colour("story-close-fill"), URMK_STORY_RADII["close-inner"], (left+1)*scale, 9*scale, 24*scale, 22*scale, scale)
             radius = 5 * scale
             x, y = (left + 13)*scale, 20*scale
-            color = "#095B8B" if self.pointed == ("close", None) else "#152F3A"
+            color = urmk_colour("story-close-hover" if self.pointed == ("close", None) else "story-close-ink")
             x0, x1 = int(round(x - radius)), int(round(x + radius))
             y0, y1 = int(round(y - radius)), int(round(y + radius))
             _urmnm_canvas_stroke(surface, color, line_width, (((x0, y0), (x1, y1)), ((x0, y1), (x1, y0))))

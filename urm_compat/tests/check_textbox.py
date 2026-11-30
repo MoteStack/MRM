@@ -177,6 +177,24 @@ init 1999 python:
         _urm_row_clear("textbox_opacity")
         _tb_bars(check, pic)
 
+        glass = _urm_row_view("glass_opacity")
+        check("glass has its own bounded slider and inherited default",
+              (glass.percent, glass.value, glass.own) == ((55, 99), 59, False))
+        original = tuple(renpy.easy.color(urmk_colour("glass")))
+        _urm_row_pick("glass_opacity", 50)
+        _urm_row_pick("glass_opacity", 100, True)
+        own = _urm_row_view("glass_opacity")
+        tint = tuple(renpy.easy.color(urmk_colour("glass")))
+        check("glass scope clamps both ends and only changes fill alpha",
+              (own.value, own.shared, tint) == (55, 99, original[:3] + (140,)))
+        _urm_row_clear("glass_opacity")
+        check("clearing the local glass setting inherits All games",
+              _urm_row_view("glass_opacity").value == 99
+              and tuple(renpy.easy.color(urmk_colour("glass"))) == original[:3] + (252,))
+        _urm_setting_set("urmcGlassOpacity", None, True)
+        check("the glass preset retains the exact profile alpha",
+              tuple(renpy.easy.color(urmk_colour("glass"))) == original)
+
         for mode in ("glass", "subtitles"):
             _urm_row_pick("textbox_style", mode)
             _tb_redraw(dlg)

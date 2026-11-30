@@ -3,13 +3,17 @@
 # kit's styles urmk_s, urmk_m (and their _medium), urmk_l, urmk_xl (bold)
 # and urmk_icon.
 
+screen urmi_progress():
+    zorder 1000
+    add DynamicDisplayable(_urmk_index_display) xpos 12 yalign 1.0 yoffset -10
+
 # A window: a see-through panel with its edge light and shadow, what the
 # `use` block holds inside it. kind: 'window', 'card' or 'bubble'; edge: a
 # tone along the top edge (a banner). Placed by its panel, not its shadow:
 # xa, ya are its xalign and yalign, x, y (at 1080 lines) moved from there;
 # width at 1080 lines, or as wide as it holds; pad: the room inside, at
 # the sides and at the top and bottom.
-screen urmk_window(kind='window', edge=None, xa=0.5, ya=0.0, x=0, y=0, width=None, pad=(32, 24)):
+screen urmk_window(kind='window', edge=None, xa=0.5, ya=0.0, x=0, y=0, width=None, pad=URMK_WINDOW_PAD):
     $ _urmkB = urmk_back(kind, edge)
     frame:
         style 'urmk_frame'
@@ -54,7 +58,7 @@ screen urmk_chip(words, tone='plain', mark=None, room=None):
         xpadding urmk_px(URMK_CHIP[1])
         hbox:
             yalign 0.5
-            spacing urmk_px(8)
+            spacing urmk_px(URMK_GAPS['inline'])
             if mark:
                 add urmk_word(mark, style='urmk_s_medium', color=urmk_chip_ink(tone), yalign=0.5)
             if room is None:
@@ -70,7 +74,7 @@ screen urmk_edged(tone, dashed=False, width=None):
         background urmk_edged_back(tone, dashed)
         xfill (width is None)
         xsize width
-        left_padding urmk_px(4) + urmk_px(20)
+        left_padding urmk_card_band() + urmk_px(20)
         right_padding urmk_px(20)
         ypadding urmk_px(16)
         transclude
@@ -99,7 +103,7 @@ screen urmk_button(words, action, kind='plain', size='big', icon=None, hovered=N
         action action
         hbox:
             align (0.5, 0.5)
-            spacing urmk_px(8)
+            spacing urmk_px(URMK_GAPS['inline'])
             if icon:
                 add urmk_word(icon, style='urmk_icon', color=urmk_colour(_urmkI), hover_color=urmk_colour(_urmkJ), yalign=0.5)
             if words:
@@ -164,13 +168,13 @@ screen urmk_menu_row(words, icon, action, on=None, count=None, key_words=None, m
             yfill True
             hbox:
                 yalign 0.5
-                spacing urmk_px(16)
+                spacing urmk_px(URMK_GAPS['row'])
                 add urmk_word(icon, style='urmk_icon', color=urmk_colour('ink'), yalign=0.5)
                 add urmk_word(words, style='urmk_m_medium', color=urmk_colour('ink'), yalign=0.5)
             hbox:
                 xalign 1.0
                 yalign 0.5
-                spacing urmk_px(8)
+                spacing urmk_px(URMK_GAPS['inline'])
                 if on is not None:
                     use urmk_switch(on)
                 elif count is not None:
@@ -189,7 +193,7 @@ screen urmk_menu_item(words, step, action):
     fixed:
         xfill True
         ysize urmk_px(40)
-        add urmk_word(words, style='urmk_m', color=urmk_colour('ink'), xpos=urmk_px(_urmkP + URMK_ICON + 16), yalign=0.5)
+        add urmk_word(words, style='urmk_m', color=urmk_colour('ink'), xpos=urmk_px(_urmkP + URMK_ICON + URMK_GAPS['row']), yalign=0.5)
         hbox:
             xalign 1.0
             yalign 0.5
@@ -209,7 +213,7 @@ screen urmk_tab(words, icon, action, picked=False):
         action action
         hbox:
             yalign 0.5
-            spacing urmk_px(16)
+            spacing urmk_px(URMK_GAPS['row'])
             add urmk_word(icon, style='urmk_icon', color=urmk_colour('ink' if picked else 'ink-muted'), yalign=0.5)
             add urmk_word(words, style=('urmk_m_medium' if picked else 'urmk_m'), color=urmk_colour('ink' if picked else 'ink-muted'), yalign=0.5)
 
@@ -313,6 +317,7 @@ screen urmk_old_dialog(title, close, icon=None):
         align ((0.5, 0.15) if renpy.variant('touch') else (0.5, 0.5))
         frame:
             style 'urmk_old_dialog'
+            background urmk_back('inset').image
             vbox:
                 frame:
                     background None
@@ -320,7 +325,7 @@ screen urmk_old_dialog(title, close, icon=None):
                     xpadding urmk_px_cut(4)
                     ypadding 0
                     hbox:
-                        spacing urmk_px_cut(4)
+                        spacing urmk_px_cut(URMK_GAPS['tight'])
                         yalign 0.5
                         if icon:
                             text icon style 'urmk_old_dialogIcon' yalign 0.5
@@ -333,7 +338,7 @@ screen urmk_old_dialog(title, close, icon=None):
                     button:
                         style 'urmk_old_dialogCloseButton'
                         action close
-                        text 'x' size urmk_px_cut(24) yalign 0.5 color URMK_OLD_COLOURS['closeInk']
+                        text 'x' size urmk_px_cut(URMK_OLD_TEXT_SIZE['close']) yalign 0.5 color URMK_OLD_COLOURS['closeInk']
                 button:
                     style 'urmk_old_dialogContent'
                     key_events True

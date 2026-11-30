@@ -149,6 +149,9 @@ init 999 python:
         """Pixel font size with a readable floor on 800x600 games."""
         return max(floor, urmk_px_cut(size))
 
+    def urmnm_compact_font(role):
+        return urmnm_font_px(*URMK_COMPACT_STORY_TEXT[role])
+
     def _urmnm_lines(n, cut):
         if n is None:
             return None
@@ -1364,18 +1367,18 @@ init 999 python:
         return card.rows[lane.at].chips
 
     def urmnm_chip_width(chip):
-        return urmnm_text_w(chip[0], urmnm_font_px(16, 13)) + 2 * urmk_px_cut(8)
+        return urmnm_text_w(chip[0], urmnm_compact_font('body')) + 2 * urmk_px_cut(8)
 
     def urmnm_check_room(card):
         """The card follows its contents up to a screen-relative width."""
         limit = max(1, min(urmk_px_cut(820), int(config.screen_width * .42)))
         space = urmk_px_cut(8)
-        room = urmnm_text_w(card.title, urmnm_font_px(19, 15))
+        room = urmnm_text_w(card.title, urmnm_compact_font('card-title'))
         for row in card.rows:
-            head = urmnm_text_w(row.words, urmnm_font_px(18, 14))
+            head = urmnm_text_w(row.words, urmnm_compact_font('choice'))
             head += sum(urmnm_chip_width(chip) + space for chip in row.have_chips)
             if row.lit:
-                head += urmnm_text_w(u"as things stand", urmnm_font_px(14, 12)) + 2 * space
+                head += urmnm_text_w(u"as things stand", urmnm_compact_font('quiet')) + 2 * space
             room = max(room, head)
             effects = 0
             for chip, _quiet in row.effects:
@@ -1387,7 +1390,7 @@ init 999 python:
 
     def _urmnm_pack_chips(chips, room, space):
         """Pack ordered (chip, quiet) entries into lines of a measured height."""
-        size = urmnm_font_px(16, 13)
+        size = urmnm_compact_font('body')
         height = size + urmk_px_cut(12)
         lines, line = python_list(), python_list()
         used = 0
@@ -1443,7 +1446,7 @@ init 999 python:
         if cached is not None and cached[0] == key:
             return cached[1:]
         space = urmk_px_cut(6)
-        size = urmnm_font_px(16, 13)
+        size = urmnm_compact_font('body')
         condition = urmnm_text_w(lane.words, size) if lane.words else 0
         chips = urmnm_cap_have(card, lane) + ((urmnm_cap_words(card, lane), "loss"),)
         ideal = condition + sum(urmnm_chip_width(chip) + space for chip in chips)
@@ -1520,9 +1523,10 @@ init 999 python:
         st = _urmnm_view_st()
         made = getattr(st, "grounds", None)
         if made is None:
-            r = urmk_px_cut(10)
-            made = st.grounds = (urmk_pill(urmk_colour("surface-2"), r),
-                                 Fixed(urmk_pill(urmk_colour("surface-2"), r), urmk_ring(urmk_colour("warn-ink"), r, max(1, urmk_px_cut(2)))))
+            r = urmk_px_cut(URMK_LEGACY_STORY_SHAPE["card"])
+            stroke = max(1, urmk_px_cut(URMK_LEGACY_STORY_SHAPE["card-stroke"]))
+            fill = urmk_pill(urmk_colour("surface-2"), r)
+            made = st.grounds = (fill, Fixed(fill, urmk_ring(urmk_colour("warn-ink"), r, stroke)))
         return made[1 if game else 0]
 
     def urmnm_curve(w, h, x0, y0, x1, y1, colour, width, drop=False):

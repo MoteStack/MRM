@@ -1,6 +1,2 @@
-# The corner line shown while the script index is built
-# (_urmi_progress_text).
-
-screen urmi_progress():
-    zorder 1000
-    add DynamicDisplayable(_urmi_progress_text) xpos 12 yalign 1.0 yoffset -10
+# The index reports its reading progress in game_fixes/60_index.rpy.
+# game_screens/16_kit.rpy owns the progress overlay.

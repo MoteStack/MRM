@@ -90,15 +90,6 @@ init 999 python:
     # the box's left, right, top and bottom by these parts of the type size
     # (measured 7.3.5 - 8.5, the box 1.165 high). The number is placed by
     # its ink, not by its box.
-    _URMPIN_FONT = "DejaVuSans-Bold.ttf"
-    _URMPIN_ADVANCE = 0.70
-    _URMPIN_LINE = 1.165
-    _URMPIN_INK = {
-        "0": (0.0725, 0.0250, 0.190, 0.220), "1": (0.1475, 0.0375, 0.200, 0.235),
-        "2": (0.1250, 0.0450, 0.185, 0.235), "3": (0.1050, 0.0425, 0.190, 0.220),
-        "4": (0.0700, 0.0250, 0.200, 0.235), "5": (0.1100, 0.0400, 0.200, 0.220),
-        "6": (0.0850, 0.0325, 0.190, 0.220), "7": (0.1050, 0.0425, 0.200, 0.235),
-        "8": (0.0900, 0.0350, 0.190, 0.220), "9": (0.0800, 0.0375, 0.190, 0.220)}
     _URMPIN_STYLE = python_dict()
     for _urmpin_prop, _urmpin_value in (("shaper", "freetype"), ("hinting", "none")):
         if _urmpin_prop in getattr(renpy.style, "prefixed_all_properties", ()):
@@ -110,6 +101,7 @@ init 999 python:
             self.keys = frozenset()     # _urmpin_key of each spot
             self.shown = frozenset()    # (layer, tag) of the screens shown
             self.slowed = False         # a fast skip made normal for a frame
+            self.hidden = False         # only the pin overlay, for this launch
             self.inks = python_dict()   # picture -> where it has ink
             self.lines = python_dict()  # (layer, tag) -> lines it stayed up through
 
@@ -298,6 +290,20 @@ init 999 python:
         if back:
             renpy.game.persistent._urmpin_ui = frozenset(known) - back
 
+    def _urmpin_available():
+        return bool(_urmpin_st.spots)
+
+    def _urmpin_visible():
+        return not _urmpin_st.hidden
+
+    def _urmpin_toggle():
+        if _urmpin_available():
+            _urmpin_st.hidden = _urmpin_visible()
+            renpy.redraw(_urmpin_view, 0)
+
+    def _urmpin_tip():
+        return "Hide clickable spot pins" if _urmpin_visible() else "Show clickable spot pins"
+
     def _urmpin_after_focus():
         st = _urmpin_st
         shown = _urmpin_shown()
@@ -317,8 +323,12 @@ init 999 python:
         st.keys = keys
         st.shown = frozenset(shown)
         if spots != st.spots:
+            availability_changed = bool(spots) != bool(st.spots)
             st.spots = spots
-            renpy.redraw(_urmpin_view, 0)
+            if _urmpin_visible():
+                renpy.redraw(_urmpin_view, 0)
+            if availability_changed and not stopped:
+                _urm_quick_toggle_changed("spot_pins")
 
     def _urmpin_fast():
         """config.fast_skipping_callbacks: a line passed by a fast skip. A
@@ -420,15 +430,15 @@ init 999 python:
                                              "".join("%02x" % c for c in ink))
             disc = Transform(im.Data(png, name), zoom=0.5)
             size = max(12, int(side * 0.55))
-            text = Text(u"%d" % n, font=_URMPIN_FONT, size=size, bold=False,
+            text = Text(u"%d" % n, font=URMK_PIN_FONT, size=size, bold=False,
                         color=urm_map_colour("warnText"), outlines=[], drop_shadow=None,
                         italic=False, underline=False, strikethrough=False,
                         kerning=0, layout="nobreak", text_align=0.5, **_URMPIN_STYLE)
-            digits = [_URMPIN_INK[d] for d in u"%d" % n]
+            digits = [URMK_PIN_DIGIT_INSETS[d] for d in u"%d" % n]
             left = digits[0][0]
-            right = len(digits) * _URMPIN_ADVANCE - digits[-1][1]
+            right = len(digits) * URMK_PIN_DIGIT_ADVANCE - digits[-1][1]
             top = min(d[2] for d in digits)
-            bottom = _URMPIN_LINE - max(d[3] for d in digits)
+            bottom = URMK_PIN_LINE_HEIGHT - max(d[3] for d in digits)
             # whole pixels: what every renderer draws alike
             at_x = int(round(side / 2.0 - (left + right) / 2.0 * size))
             at_y = int(round(side / 2.0 - (top + bottom) / 2.0 * size))
@@ -444,7 +454,7 @@ init 999 python:
         def render(self, width, height, st, at):
             rv = renpy.Render(width, height)
             spots = _urmpin_st.spots
-            if not spots:
+            if not spots or not _urmpin_visible():
                 return rv
             side = self.side()
             # A pin does not change with time (the blink is this render's
@@ -462,6 +472,13 @@ init 999 python:
             return []
 
     _urmpin_view = _URMPinView()
+
+    _urm_setting_add("urmcQuickPins", False)
+    _urm_quick_toggle_add("spot_pins", "urmcQuickPins", URMK_QUICK_PIN_ICONS, _urmpin_available,
+                          _urmpin_visible, _urmpin_toggle, _urmpin_tip)
+    _urm_row_add("quick_pins", "quick", "Clickable spot pins",
+                 "Adds a show or hide button when there are spots to highlight.",
+                 (("Shown", True), ("Hidden", False)), setting="urmcQuickPins", order=70)
 
     def _urmpin_overlay():
         ui.add(_urmpin_view)

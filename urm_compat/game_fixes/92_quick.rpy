@@ -89,6 +89,9 @@ init 999 python:
     def urmq_open(name):
         _urm_open(name)
 
+    def urmq_toggle(name):
+        _urm_quick_toggle(name).toggle()
+
     def urmq_middle():
         """A middle click on the tray: on Skip, back to the last choice; on
         any other button, nothing (it never hides the game's windows)."""
@@ -121,6 +124,10 @@ init 999 python:
             out.append(("story_line", URMK_STORY_ICON, False, Function(urmq_open, "story_line"), NullAction()))
         if _urm_setting("urmcQuickSettings"):
             out.append(("settings", u"\ue8b8", False, Function(urmq_open, "settings"), NullAction()))
+        for offer in _urm_quick_toggles():
+            lit = offer.active()
+            out.append((offer.name, offer.icons[lit], lit,
+                        Function(urmq_toggle, offer.name), NullAction()))
         return out
 
     def urmq_shown():
@@ -141,20 +148,40 @@ init 999 python:
         margin = urmk_px(URMH_GAP)
         return max(margin, min(config.screen_width - width - margin, left)) - left
 
+    def _urmq_button_name(widget):
+        action = getattr(widget, "action", None)
+        fn = getattr(action, "callable", None)
+        if fn is urmq_open or fn is urmq_toggle:
+            return action.args[0]
+        return {urmq_auto: "auto", urmq_skip: "skip", urmq_unseen: "unseen"}.get(fn)
+
     def urmq_pointed():
-        """The tray's button the engine has in focus now ('auto', 'skip',
-        'unseen'), or None. Asked of the engine at the moment, never kept:
-        a button that stops being drawn under the mouse (the menu opened
-        over it, the game's menu) never hears it was left."""
+        """The tray's currently focused button, if any. Read live because a
+        button that stops being drawn may never hear it was left."""
         try:
             focus = _urmq_sys.modules["renpy.display.focus"].get_focused()
         except Exception:
             return None
-        action = getattr(focus, "action", None)
-        fn = getattr(action, "callable", None)
-        if fn is urmq_open:
-            return action.args[0]
-        return {urmq_auto: "auto", urmq_skip: "skip", urmq_unseen: "unseen"}.get(fn)
+        return _urmq_button_name(focus)
+
+    class _URMQPinInput(renpy.display.core.Displayable):
+        def render(self, width, height, st, at):
+            return renpy.Render(0, 0)
+
+        def event(self, ev, x, y, st):
+            import pygame_sdl2 as pygame
+            mouse_button = ev.type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP)
+            wheel = ev.type == pygame.MOUSEWHEEL or (mouse_button and ev.button in (4, 5))
+            if wheel:
+                # Use the painted hit box. Arrow keys can move focus without
+                # the pointer, and layout offsets can retain fractions that
+                # the renderer drops at the button edge.
+                pointer = renpy.display.draw.mouse_event(ev)
+                hit = renpy.display.render.focus_at_point(*pointer)
+                if hit is not None and _urmq_button_name(hit.widget) == "spot_pins":
+                    raise renpy.display.core.IgnoreEvent()
+            if mouse_button and ev.button == 2 and urmq_pointed() == "spot_pins":
+                raise renpy.display.core.IgnoreEvent()
 
     def urmq_redraw():
         renpy.restart_interaction()
@@ -177,6 +204,9 @@ init 999 python:
             return "Menu"
         if name == "settings":
             return "MRM settings"
+        toggle = _urm_quick_toggle(name)
+        if toggle:
+            return toggle.tip()
         return None
 
     def urmq_tip_place(words, count, coverage_width=0):

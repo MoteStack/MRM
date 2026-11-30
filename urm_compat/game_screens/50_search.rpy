@@ -264,7 +264,7 @@ screen urmcp_sheet_var(row, width):
                         spacing urmk_px(8)
                         button:
                             style 'urmk_button'
-                            hover_background urmk_pill(urmk_colour('hover'), urmk_px(8))
+                            hover_background urmk_pill(urmk_colour('hover'), urmk_px(URMK_SEARCH_SHAPE['row-hover']))
                             xpadding urmk_px(6)
                             ypadding urmk_px(2)
                             action (Function(urmcp_fold, _urmcpPath) if _urmcpFold is not None else (Function(urmcp_open_sheet, _urmcpPath) if urmcp_can_sheet() else Function(urmcp_select, _urmcpPath)))
@@ -417,7 +417,7 @@ screen urmcp_field(width):
         side 'l c r':
             yalign 0.5
             xfill True
-            add urmk_word(u'\ue8b6', style='urmk_icon', size=urmk_px(32), color=urmk_colour('ink-muted'), yalign=0.5)
+            add urmk_word(u'\ue8b6', style='urmk_icon', size=urmk_px(URMK_UI_ICON_SIZE['search-query']), color=urmk_colour('ink-muted'), yalign=0.5)
             frame:
                 style 'urmk_frame'
                 xpadding urmk_px(16)
@@ -533,7 +533,7 @@ screen urmcp_page_var(row, cols):
                     button:
                         style 'urmk_button'
                         yalign 0.5
-                        hover_background urmk_pill(urmk_colour('hover'), urmk_px(8))
+                        hover_background urmk_pill(urmk_colour('hover'), urmk_px(URMK_SEARCH_SHAPE['row-hover']))
                         xpadding urmk_px(6)
                         ypadding urmk_px(2)
                         action (Function(urmcp_fold, _urmcpPath) if _urmcpFold is not None else (Function(urmcp_open_sheet, _urmcpPath) if urmcp_can_sheet() else Function(urmcp_select, _urmcpPath)))
@@ -629,8 +629,8 @@ screen urmcp_kept_value(path, kind, words, frozen, dim, width):
             use urmk_button(u'Undo', Function(urmcp_undo), 'quiet', 'small')
         button:
             style 'urmk_button'
-            background (urmk_pill(urmk_colour('frozen-bg'), urmk_px(8)) if frozen else urmcp_ground('value'))
-            hover_background (urmk_pill(_urmcp_veil('frozen-bg'), urmk_px(8)) if frozen else urmcp_ground('value', True))
+            background (urmk_pill(urmk_colour('frozen-bg'), urmk_px(URMK_SEARCH_SHAPE['frozen'])) if frozen else urmcp_ground('value'))
+            hover_background (urmk_pill(_urmcp_veil('frozen-bg'), urmk_px(URMK_SEARCH_SHAPE['frozen'])) if frozen else urmcp_ground('value', True))
             ysize urmk_px(40)
             xpadding urmk_px(12)
             action (Function(urmcp_switch, path) if kind == 'bool' else (Function(urmcp_edit, path) if kind in ('int', 'float', 'text', 'none') else Function(urmcp_select, path)))
@@ -642,8 +642,8 @@ screen urmcp_kept_button(group, path, frozen, can):
     if group == 'ignored':
         button:
             style 'urmk_button'
-            background urmk_pill(urmk_colour('ignored-bg'), urmk_px(20))
-            hover_background urmk_pill(_urmcp_veil('ignored-bg'), urmk_px(20))
+            background urmk_pill(urmk_colour('ignored-bg'), urmk_px(URMK_SEARCH_SHAPE['switch']))
+            hover_background urmk_pill(_urmcp_veil('ignored-bg'), urmk_px(URMK_SEARCH_SHAPE['switch']))
             ysize urmk_px(40)
             xpadding urmk_px(16)
             action Function(urmcp_unignore, path)
@@ -651,16 +651,16 @@ screen urmcp_kept_button(group, path, frozen, can):
     else:
         button:
             style 'urmk_button'
-            background (urmk_pill(urmk_colour('frozen-ink'), urmk_px(20)) if frozen else urmk_ring(urmk_colour('frozen-line'), urmk_px(20), max(1, urmk_px(1))))
-            hover_background (urmk_pill(_urmcp_veil('frozen-ink'), urmk_px(20)) if frozen else urmk_pill(urmk_colour('frozen-bg'), urmk_px(20)))
+            background (urmk_pill(urmk_colour('frozen-ink'), urmk_px(URMK_SEARCH_SHAPE['switch'])) if frozen else urmk_ring(urmk_colour('frozen-line'), urmk_px(URMK_SEARCH_SHAPE['switch']), max(1, urmk_px(URMK_SEARCH_SHAPE['switch-stroke']))))
+            hover_background (urmk_pill(_urmcp_veil('frozen-ink'), urmk_px(URMK_SEARCH_SHAPE['switch'])) if frozen else urmk_pill(urmk_colour('frozen-bg'), urmk_px(URMK_SEARCH_SHAPE['switch'])))
             ysize urmk_px(40)
             xpadding urmk_px(16)
             action (Function(urmcp_freeze, path) if (frozen or can) else None)
-            insensitive_background urmk_pill(urmk_colour('surface-2'), urmk_px(20))
+            insensitive_background urmk_pill(urmk_colour('surface-2'), urmk_px(URMK_SEARCH_SHAPE['switch']))
             hbox:
                 spacing urmk_px(8)
                 yalign 0.5
-                add urmk_word(u'\ueb3b', style='urmk_icon', size=urmk_px(20), color=urmk_colour('frozen-on' if frozen else ('frozen-on-glass' if can else 'disabled')), yalign=0.5)
+                add urmk_word(u'\ueb3b', style='urmk_icon', size=urmk_px(URMK_UI_ICON_SIZE['search-freeze']), color=urmk_colour('frozen-on' if frozen else ('frozen-on-glass' if can else 'disabled')), yalign=0.5)
                 add urmk_word((u'Unfreeze' if frozen else u'Freeze'), style='urmk_s_medium', color=urmk_colour('frozen-on' if frozen else ('frozen-on-glass' if can else 'disabled')), yalign=0.5)
 
 screen urmcp_kept_row(group, row, width):
@@ -670,7 +670,7 @@ screen urmcp_kept_row(group, row, width):
     if urmcp_editing() == _urmcpPath:
         frame:
             style 'urmk_frame'
-            background urmk_pill(urmk_colour('row-on'), urmk_px(10))
+            background urmk_pill(urmk_colour('row-on'), urmk_px(URMK_SEARCH_SHAPE['row-selected']))
             xsize width
             xpadding urmk_px(16)
             ypadding urmk_px(12)
@@ -684,8 +684,8 @@ screen urmcp_kept_row(group, row, width):
             ysize urmk_px(60)
             button:
                 style 'urmk_button'
-                background (urmk_pill(urmk_colour('row-on'), urmk_px(10)) if _urmcpOn else None)
-                hover_background urmk_pill(urmk_colour('row-on'), urmk_px(10))
+                background (urmk_pill(urmk_colour('row-on'), urmk_px(URMK_SEARCH_SHAPE['row-selected'])) if _urmcpOn else None)
+                hover_background urmk_pill(urmk_colour('row-on'), urmk_px(URMK_SEARCH_SHAPE['row-selected']))
                 xfill True
                 yfill True
                 action Function(urmcp_select, _urmcpPath)
@@ -699,7 +699,7 @@ screen urmcp_kept_row(group, row, width):
                     button:
                         style 'urmk_button'
                         yalign 0.5
-                        hover_background urmk_pill(urmk_colour('hover'), urmk_px(8))
+                        hover_background urmk_pill(urmk_colour('hover'), urmk_px(URMK_SEARCH_SHAPE['row-hover']))
                         xpadding urmk_px(6)
                         ypadding urmk_px(2)
                         action (Function(urmcp_open_sheet, _urmcpPath) if urmcp_can_sheet() else Function(urmcp_select, _urmcpPath))
@@ -754,7 +754,7 @@ screen urmcp_detail(width):
             if _urmcpKind in ('int', 'float', 'text', 'none', 'bool', 'list'):
                 frame:
                     style 'urmk_frame'
-                    background (urmk_pill(urmk_colour('frozen-bg'), urmk_px(8)) if _urmcpFrozenWords else urmcp_ground('value'))
+                    background (urmk_pill(urmk_colour('frozen-bg'), urmk_px(URMK_SEARCH_SHAPE['frozen'])) if _urmcpFrozenWords else urmcp_ground('value'))
                     xpadding urmk_px(24)
                     ypadding urmk_px(8)
                     add urmk_word(urmcp_fit(_urmcpWords, 'urmk_xl', width - urmk_px(48)), style='urmk_xl', color=urmk_colour('frozen-value' if _urmcpFrozenWords else 'ink'))

@@ -1966,7 +1966,7 @@
         h = urmk_px(16 + 40)
         found = _urmm_dash.get(("grip", g, h))
         if found is None:
-            found = _urmm_dash[("grip", g, h)] = Fixed(Solid("#000", xpos=g), Solid("#000", ypos=h))
+            found = _urmm_dash[("grip", g, h)] = Fixed(Solid(urmk_colour("drag-grip"), xpos=g), Solid(urmk_colour("drag-grip"), ypos=h))
         return found
 
     _URMM_GRIP = 32          # the grip's column, at 1080 lines
@@ -2563,42 +2563,12 @@
             rows = [row[:4] + (row[4] + (note,),) + row[5:] if row[-1] in empty else row for row in rows]
         return tuple(rows)
 
-    # Geometry below is in the approved 800 x 600 reference space. Select
-    # the Windows-installed face once, with the kit face on other hosts.
-    # ink, optional fill, size, bold
-    _URMN_STYLE = {
-        "header": ("#162d37", None, 17, True),
-        "heading": ("#162d37", None, 16, True),
-        "body": ("#162d37", None, 15, False),
-        "hidden": ("#53626a", None, 13, True),
-        "tool": ("#065970", None, 12, True),
-        "variable": ("#065970", None, 15, False),
-        "current": ("#344696", None, 15, False),
-        "arrow": ("#475963", None, 15, False),
-        "inactive": ("#53626a", None, 15, False),
-        "empty": ("#53626a", None, 12, False),
-        "gain": ("#005b43", "#bce8d1", 15, False),
-        "loss": ("#942e43", "#f6b8c4", 15, False),
-        "set": ("#643385", "#e8d5f2", 15, False),
-        "rule": ("#784907", None, 15, False),
-        "operator": ("#784907", None, 13, True),
-        "met": ("#005b43", "#b5e2cc", 13, True),
-        "unmet": ("#942e43", "#f6b8c4", 13, True),
-        "next": ("#005b43", "#c7e8d6", 11, True),
-        "lines": ("#144f82", "#d5e8f8", 12, True),
-        "jump": ("#854320", None, 15, True),
-        "replay": ("#243e91", None, 15, False),
-        "destination": ("#243e91", None, 15, False),
-        "note": ("#475963", None, 14, False),
-        "chevron": ("#475963", None, 16, True),
-    }
     _URMN_LEGEND = (
         ("current", u"Current"), ("gain", u"+ Gain"),
         ("loss", u"\u2212 Loss"), ("set", u"\u2192 Set"), ("rule", u"IF Rule"),
         ("next", u"Next branch"),
         ("inactive", u"Inactive"), ("lines", u"Lines"), ("empty", u"\u2014 Unverified"),
     )
-    _URMN_DIVIDER = "#a9b8be"
 
     def _urmn_scale():
         return min(config.screen_width / 800.0, config.screen_height / 600.0)
@@ -2612,12 +2582,12 @@
         return int(round(amount * _urmn_scale()))
 
     def _urmn_text(words, role, dim=False, legend=False):
-        c, _fill, size, bold = _URMN_STYLE[role]
+        c, _fill, size, bold = URMK_NOTICE_TEXT[role]
         scale = urmk_look.text / 1.25
         if legend:
-            size, bold = 11, True
+            size, bold = URMK_NOTICE_LEGEND_TEXT
         px = max(1, _urmn_px(size * scale))
-        ink = _URMN_STYLE["inactive"][0] if dim else c
+        ink = URMK_NOTICE_TEXT["inactive"][0] if dim else c
         font = _urmn_host_face("bold" if bold else "regular")
         cache = _urm_kept("corner_words", python_dict)
         gen = _urmk_word_gen()
@@ -2628,7 +2598,7 @@
         text = cache.get(key)
         if text is None:
             word = urmk_word(urm_map_esc(words), style="urmk_s", font=font, size=px, color=ink,
-                             hover_color="#095b8b", min_width=0, line_leading=0, line_spacing=0,
+                             hover_color=urmk_colour("notice-link-hover"), min_width=0, line_leading=0, line_spacing=0,
                              hinting="none")
             w, h = word.size()
             placement = word.get_layout()
@@ -2636,23 +2606,44 @@
             text = cache[key] = (int(round(w)), int(round(h)), int(round(baseline)), word)
         return text
 
-    def _urmn_shell(corner=13):
+    def _urmn_shell(corner=None):
         cache = _urm_kept("corner_paint", python_dict)
-        radius = max(1, _urmn_px(corner))
-        side = 2 * radius + 4
-        down, right = _urmn_px(3), _urmn_px(1)
-        sigma = max(0.5, _urmn_scale() * 3)
-        key = radius, right, down, sigma
-        if key in cache:
-            return cache[key]
+        look = URMK_NOTICE_SHELL
+        radius = max(1, _urmn_px(look["radius"] if corner is None else corner))
+        down, right = _urmn_px(look["shadow-down"]), _urmn_px(look["shadow-right"])
+        sigma = max(0.5, _urmn_scale() * look["shadow-blur"])
+        alpha = _urmk_glass_alpha()
+        layers = alpha != _URMK_GLASS[3]
+        key = radius, right, down, sigma, max(1, _urmn_px(look["rim"]))
+        if layers and (key, True) not in cache:
+            if not _urmk_prepare_glass(("notice", key), lambda: _urmn_shell_paint(cache, key, True)):
+                default = cache.get((key, False))
+                if default is not None:
+                    return default
+                inset = _urmn_shell_insets(right, down, sigma)
+                return _urmk_glass_fallback(inset), inset
+        if (key, layers) not in cache:
+            for _step in _urmn_shell_paint(cache, key, layers):
+                pass
+        picture, inset = cache[key, layers]
+        if layers:
+            picture = _urmk_glass_variant(("notice", key), picture, alpha)
+        return picture, inset
 
+    def _urmn_shell_insets(right, down, sigma):
         reach = int(round(sigma * 3))
-        inset = (reach, max(0, reach - down), reach + right, reach + down)
+        return reach, max(0, reach - down), reach + right, reach + down
+
+    def _urmn_shell_paint(cache, key, layers):
+        radius, right, down, sigma, one = key
+        side = 2 * radius + 4
+        inset = _urmn_shell_insets(right, down, sigma)
         x, y, extra_right, extra_bottom = inset
         w, h = x + side + extra_right, y + side + extra_bottom
         bounds = x, y, x + side, y + side
-        one = max(1, _urmn_px(1))
-        shade, fill, rim = (_urmk_rgba(token) for token in ("scrim", "glass", "glass-rim"))
+        look = URMK_NOTICE_SHELL
+        rim_light, upper_light = look["rim-light"], look["upper-light"]
+        shade, fill, rim = (_urmk_rgba(token) for token in ("notice-shadow", "glass", "glass-rim"))
 
         def pixel(i, j):
             at_x, at_y = i + .5, j + .5
@@ -2662,21 +2653,32 @@
             # Catch more light on the upper edge. Leave the flat frost
             # and the shadow's footprint at their established strengths.
             upper = cover - _urmk_cover(_urmk_distance(at_x, at_y - one, bounds, radius))
-            rim_cover = .6 * edge + .4 * max(0., min(edge, upper))
+            rim_cover = rim_light * edge + upper_light * max(0., min(edge, upper))
             shadow_at = _urmk_distance(at_x - right, at_y - down, bounds, radius)
             shadow = .5 * _urmk_math.erfc(shadow_at / (sigma * _urmk_math.sqrt(2.0)))
-            r, g, b, a = _urmk_lay(shade, shadow * (1.0 - cover), 0., 0., 0., 0.)
+            shade_cover = shadow * (1.0 - cover)
+            if layers:
+                return (shade[:3] + (int(round(shade[3] * shade_cover)),),
+                        fill[:3] + (int(round(255 * cover)),),
+                        rim[:3] + (int(round(rim[3] * rim_cover)),))
+            r, g, b, a = _urmk_lay(shade, shade_cover, 0., 0., 0., 0.)
             r, g, b, a = _urmk_lay(fill, cover, r, g, b, a)
             r, g, b, a = _urmk_lay(rim, rim_cover, r, g, b, a)
             if a <= 0.:
                 return 0, 0, 0, 0
             return tuple(int(round(channel * 255 / a)) for channel in (r, g, b)) + (int(round(a * 255)),)
 
-        png = _urmk_png(w, h, pixel, True)
-        picture = Frame(im.Data(png, "mrm_corner_%s_%s_%s_%s.png" % key),
-                        x + radius, y + radius, extra_right + radius, extra_bottom + radius)
-        cache[key] = picture, inset
-        return cache[key]
+        if layers:
+            pngs = python_list()
+            for _step in _urmk_glass_planes(w, h, pixel, pngs):
+                yield
+        else:
+            pngs = (_urmk_png(w, h, pixel, True),)
+        name = "mrm_corner_%s_%s_%s_%s_%s_%s" % (key + ("planes" if layers else fill[3],))
+        frames = tuple(Frame(im.Data(png, "%s_%d.png" % (name, i)), x + radius, y + radius,
+                             extra_right + radius, extra_bottom + radius) for i, png in enumerate(pngs))
+        picture = frames if layers else frames[0]
+        cache[key, layers] = picture, inset
 
     def _urmn_count_words(count):
         if count is None or count[0] is None:
@@ -2823,7 +2825,7 @@
                     tuple(self.body), tuple(self.footer))
 
         def rule(self, y):
-            self.box(self.pad, y, self.right - self.pad, max(1, _urmn_px(1)), _URMN_DIVIDER)
+            self.box(self.pad, y, self.right - self.pad, max(1, _urmn_px(1)), URMK_NOTICE_DIVIDER)
 
         def draw_header(self, mute_key):
             ypos = _urmn_px(23)
@@ -2880,7 +2882,7 @@
                         inline_take = False
                 if count_role == "lines":
                     self.box(anchor - count_w - _urmn_px(9), count_y - _urmn_px(13),
-                             count_w + _urmn_px(9), _urmn_px(18), _URMN_STYLE["lines"][1], 3)
+                             count_w + _urmn_px(9), _urmn_px(18), URMK_NOTICE_TEXT["lines"][1], 3)
                     self.word(anchor - count_w - _urmn_px(4), count_y, count_role, count_words)
                 else:
                     self.word(anchor - count_w, count_y, count_role, count_words)
@@ -2895,7 +2897,7 @@
                     label = {"met": u"Met", "unmet": u"Unmet", "hidden": u"Hidden"}[status]
                     x = end + _urmn_px(6 if status == "hidden" else 12)
                     w = _urmn_text(label, status)[0]
-                    fill = _URMN_STYLE[status][1]
+                    fill = URMK_NOTICE_TEXT[status][1]
                     if count_below:
                         y = count_y
                         x = left + _urmn_px(4 if fill else 0)
@@ -2922,7 +2924,7 @@
                     self.parts.append(prefix)
                 if green:
                     self.parts.insert(card_start, ("box", self.pad - _urmn_px(2), first_y - _urmn_px(19),
-                        self.right - self.pad + _urmn_px(4), y - first_y + _urmn_px(28), _URMN_STYLE["next"][1], 4))
+                        self.right - self.pad + _urmn_px(4), y - first_y + _urmn_px(28), URMK_NOTICE_TEXT["next"][1], 4))
                 if path:
                     first_body = y + _urmn_px(31 if pos == rows[0][-1] else 30)
                 else:
@@ -2981,7 +2983,7 @@
                     last_y = self.draw_records(record[3], text, shown + _urmn_px(28), fading, level + 1)
                     nested = any(child[0] == "guard" for child in record[3])
                     end = last_y + _urmn_px(21 if nested else 16)
-                    c = _URMN_STYLE["inactive" if fading else "rule"][0]
+                    c = URMK_NOTICE_TEXT["inactive" if fading else "rule"][0]
                     self.box(rail, top, _urmn_px(5), max(1, _urmn_px(2)), c)
                     self.box(rail, top, max(1, _urmn_px(2)), end - top, c)
                     self.box(rail, end, _urmn_px(5), max(1, _urmn_px(2)), c)
@@ -3011,12 +3013,12 @@
                     if idx:
                         x, y = left, y + _urmn_px(step)
                     w = _urmn_text(part, role)[0]
-                    fill = _URMN_STYLE[role][1]
+                    fill = URMK_NOTICE_TEXT[role][1]
                     if fill and not dim:
                         self.box(x - _urmn_px(2), y - _urmn_px(15), w + _urmn_px(5),
                                  _urmn_px(21), fill, 3)
                     if role in ("variable", "replay"):
-                        ink = _URMN_STYLE["inactive" if dim else role][0]
+                        ink = URMK_NOTICE_TEXT["inactive" if dim else role][0]
                         self.box(x, y + _urmn_px(2), w, max(1, _urmn_px(1)), ink)
                     action = (role, operand) if role in ("variable", "replay") and operand else None
                     self.word(x, y, role, part, dim, action)
@@ -3035,7 +3037,7 @@
                 if x + w + _urmn_px(8) > self.right and x != self.pad:
                     y += _urmn_px(20)
                     x = self.pad
-                ink, fill = _URMN_STYLE[role][:2]
+                ink, fill = URMK_NOTICE_TEXT[role][:2]
                 if fill:
                     self.box(x, y - _urmn_px(12), w + _urmn_px(8), _urmn_px(17), fill, 3)
                     self.word(x + _urmn_px(4), y, role, label, legend=True)

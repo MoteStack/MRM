@@ -105,8 +105,8 @@ screen urmsv_header(st):
 screen urmsv_pill(words, action, on=False, count=None, edit=None):
     button:
         style 'urmk_button'
-        background urmk_pill(urmk_colour('accent' if on else 'plain-bg'), urmk_px(20))
-        hover_background urmk_pill(urmk_colour('accent' if on else 'surface-2'), urmk_px(20))
+        background urmk_pill(urmk_colour('accent' if on else 'plain-bg'), urmk_px(URMK_SAVE_RADII['pill']))
+        hover_background urmk_pill(urmk_colour('accent' if on else 'surface-2'), urmk_px(URMK_SAVE_RADII['pill']))
         ysize urmk_px(40)
         xpadding urmk_px(16)
         action action
@@ -117,13 +117,13 @@ screen urmsv_pill(words, action, on=False, count=None, edit=None):
             if count is not None:
                 text ('%d' % count) style 'urmk_s_medium' color urmk_colour('on-accent' if on else 'ink-muted') yalign 0.5
             if edit:
-                text u'\ue3c9' style 'urmk_icon' size urmk_px(20) color urmk_colour('on-accent' if on else 'plain-ink') yalign 0.5
+                text u'\ue3c9' style 'urmk_icon' size urmk_px(URMK_UI_ICON_SIZE['save-rename']) color urmk_colour('on-accent' if on else 'plain-ink') yalign 0.5
 
 # A box to type in (the save's name, a page number, a page's name).
 screen urmsv_field(value, width, height=56):
     frame:
         style 'urmk_frame'
-        background urmk_pill(urmk_colour('surface'), urmk_px(10))
+        background urmk_pill(urmk_colour('surface'), urmk_px(URMK_SAVE_RADII['field']))
         foreground urmsv_outline('accent-ink', 10)
         xysize (width, urmk_px(height))
         xpadding urmk_px(16)
@@ -145,8 +145,8 @@ screen urmsv_goto(st):
         else:
             button:
                 style 'urmk_button'
-                background urmk_pill(urmk_colour('surface'), urmk_px(10))
-                hover_background urmk_pill(urmk_colour('surface-2'), urmk_px(10))
+                background urmk_pill(urmk_colour('surface'), urmk_px(URMK_SAVE_RADII['field']))
+                hover_background urmk_pill(urmk_colour('surface-2'), urmk_px(URMK_SAVE_RADII['field']))
                 xysize (urmk_px(72), urmk_px(40))
                 action Function(urmsv_edit, 'goto')
 
@@ -226,7 +226,7 @@ screen urmsv_timeline(st, area):
         $ _urmsvSX = area - urmk_px(224 + 8)
         frame:
             style 'urmk_frame'
-            background urmk_pill('#7ab0ff1a', urmk_px(14))
+            background urmk_pill(urmk_colour('save-card-current'), urmk_px(URMK_SAVE_RADII['card']))
             foreground urmsv_outline('accent-ink', 14, True)
             pos (_urmsvSX, urmk_px(196))
             xysize (urmk_px(224), urmk_px(176))
@@ -288,20 +288,20 @@ screen urmsv_over(mode):
     if mode == 'save':
         frame:
             style 'urmk_frame'
-            background urmk_pill(urmk_colour('accent'), urmk_px(16))
+            background urmk_pill(urmk_colour('accent'), urmk_px(URMK_SAVE_RADII['control']))
             ysize urmk_px(32)
             xpadding urmk_px(16)
             text u'Save over' style 'urmk_s_medium' color urmk_colour('on-accent') yalign 0.5
     else:
         frame:
             style 'urmk_frame'
-            background urmk_pill(urmk_colour('surface-2'), urmk_px(16))
+            background urmk_pill(urmk_colour('surface-2'), urmk_px(URMK_SAVE_RADII['control']))
             ysize urmk_px(32)
             xpadding urmk_px(16)
             hbox:
                 yalign 0.5
                 spacing urmk_px(4)
-                text u'\ue037' style 'urmk_icon' size urmk_px(20) yalign 0.5
+                text u'\ue037' style 'urmk_icon' size urmk_px(URMK_UI_ICON_SIZE['save-resume']) yalign 0.5
                 text u'Load' style 'urmk_s_medium' yalign 0.5
 
 # An auto or quick save: a mark on the line and its time.
@@ -377,7 +377,7 @@ screen urmsv_pages(st, area):
 screen urmsv_pill_face(words, on=False, count=None, edit=False):
     frame:
         style 'urmk_frame'
-        background urmk_pill(urmk_colour('accent' if on else 'plain-bg'), urmk_px(20))
+        background urmk_pill(urmk_colour('accent' if on else 'plain-bg'), urmk_px(URMK_SAVE_RADII['pill']))
         ysize urmk_px(40)
         xpadding urmk_px(16)
         hbox:
@@ -385,7 +385,7 @@ screen urmsv_pill_face(words, on=False, count=None, edit=False):
             spacing urmk_px(8)
             text words style 'urmk_s_medium' color urmk_colour('on-accent' if on else 'plain-ink') yalign 0.5 substitute False
             if edit:
-                text u'\ue3c9' style 'urmk_icon' size urmk_px(20) color urmk_colour('on-accent' if on else 'plain-ink') yalign 0.5
+                text u'\ue3c9' style 'urmk_icon' size urmk_px(URMK_UI_ICON_SIZE['save-rename']) color urmk_colour('on-accent' if on else 'plain-ink') yalign 0.5
 
 # One slot of the page.
 screen urmsv_tile(st, n, r, slot, width):
@@ -414,7 +414,7 @@ screen urmsv_tile(st, n, r, slot, width):
         $ _urmsvLive = _urmsvOn and st.mode == 'save' or (_urmsvOn and st.carry)
         frame:
             style 'urmk_frame'
-            background (urmk_pill('#7ab0ff1f', urmk_px(14)) if _urmsvLive else None)
+            background (urmk_pill(urmk_colour('save-tile-current'), urmk_px(URMK_SAVE_RADII['tile'])) if _urmsvLive else None)
             foreground urmsv_outline('accent-ink' if _urmsvLive else 'line', 14, True)
             xysize (width, _urmsvTH)
             padding (urmk_px(11), urmk_px(11))
@@ -462,7 +462,7 @@ screen urmsv_resume_card(x, width):
             else:
                 frame:
                     style 'urmk_frame'
-                    background urmk_pill(urmk_colour('plain-bg'), urmk_px(8))
+                    background urmk_pill(urmk_colour('plain-bg'), urmk_px(URMK_SAVE_RADII['name']))
                     xysize (width - urmk_px(32), (width - urmk_px(32)) * 9 // 16)
                 use urmk_chip(u'Not set', 'plain')
                 text u'Set it, and the next start of the game opens here, past the title screen.' style 'urmk_s' color urmk_colour('ink-muted')
@@ -525,7 +525,7 @@ screen urmsv_gear(top):
                 for _urmsvN, _urmsvWd, _urmsvAb in URMSV_SETTING_WORDS:
                     button:
                         style 'urmk_button'
-                        hover_background urmk_pill(urmk_colour('hover'), urmk_px(10))
+                        hover_background urmk_pill(urmk_colour('hover'), urmk_px(URMK_SAVE_RADII['row-hover']))
                         xfill True
                         ysize urmk_px(56)
                         xpadding urmk_px(8)

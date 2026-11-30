@@ -220,6 +220,99 @@
 
     # ---- the screen's side
 
+    _URMM_ROUTE_TITLE = (u"\uf184", u"Route map")
+    _URMM_ROUTE_CLOSE = u"\ue5cd"
+    _URMM_ROUTE_LEGEND = (
+        ("gain", u"you gain", 0), ("loss", u"you lose", 0), ("set", u"sets something", 0),
+        ("pick", u"the game picks the way", 14), ("lines", u"only lines change (point at one)", 9),
+        ("faded", u"not as things stand", 0),
+    )
+
+    def urm_map_header():
+        """Measure the title and key together, then pack whole key items."""
+        cache = _urm_kept("route header", python_dict)
+        key = _urmk_word_gen()
+        if key in cache:
+            return cache[key]
+        s = urmk_px_cut
+        inset, gap, outer = s(24), s(8), s(8)
+        room = max(1, config.screen_width - 2 * inset)
+        close_size = urmk_px(URMK_BUTTON_SIZE["small"][0])
+        close_width = max(close_size, int(urmk_word(_URMM_ROUTE_CLOSE, style="urmk_icon").size()[0]))
+
+        def title_text(limit=None):
+            return urmk_word(_URMM_ROUTE_TITLE[1], style="urmk_text", font=URMK_FONTS["medium"],
+                             size=s(URMK_ROUTE_TEXT["heading"]), color=urm_map_ink("ink"), yalign=.5,
+                             xmaximum=limit, layout="greedy" if limit else "tex")
+
+        icon = urmk_word(_URMM_ROUTE_TITLE[0], style="urmk_icon", size=s(URMK_ROUTE_TEXT["heading-icon"]),
+                         color=urm_map_ink("accent-ink"), yalign=.5)
+        title = title_text()
+        icon_w, icon_h = icon.size(100000, 100000)
+        title_w, title_h = title.size(100000, 100000)
+        title_room = max(1, room - int(icon_w) - s(14) - gap - close_width)
+        title_limit = title_room if title_w > title_room else None
+
+        def legend_text(words, colour, align, limit=None):
+            return urmk_word(words, style="urmk_text", size=s(URMK_ROUTE_TEXT["body"]),
+                             color=colour, yalign=align, xmaximum=limit, layout="greedy" if limit else "tex")
+
+        faded = legend_text(u"faded", urm_chip_ink("plain", faded=True), 0.0)
+        faded_w, faded_h = faded.size(100000, 100000)
+        cells = python_list()
+        for tone, words, mark in _URMM_ROUTE_LEGEND:
+            chip = tone in ("gain", "loss", "set")
+            colour = urm_chip_ink(tone) if chip else urm_map_ink("muted")
+            align = 0.0 if chip else .5
+            before = 2 * gap if mark or tone == "faded" else 0
+            if mark:
+                prefix = int(_urmk_math.ceil(s(mark) * _urmk_math.sqrt(2.0)))
+                extra, high = prefix + gap, prefix
+            elif tone == "faded":
+                extra, high = int(faded_w) + 3 * gap, int(faded_h) + 2 * s(2)
+            else:
+                extra, high = 2 * gap, 0
+            label = legend_text(words, colour, align)
+            width, height = label.size(100000, 100000)
+            limit = max(1, room - extra) if width + extra > room else None
+            if limit:
+                label = legend_text(words, colour, align, limit)
+                width, height = label.size(limit, 100000)
+            if chip:
+                height += 2 * s(2)
+            cells.append(((tone, label, mark), int(width) + extra, max(int(height), high), before))
+
+        all_width = sum(width + before for _part, width, _height, before in cells) + (len(cells) + 1) * gap
+        all_height = max([close_size] + [height for _part, _width, height, _before in cells])
+        stock_height = s(70)
+        inline = (title_limit is None and icon_w + s(14) + title_w + all_width + s(16) + close_width <= room
+                  and max(icon_h, title_h, all_height) + 2 * outer <= stock_height)
+        if inline:
+            result = (stock_height, stock_height - 2 * outer, True, icon, title, faded,
+                      (tuple(part for part, _width, _height, _before in cells),))
+        else:
+            if title_limit:
+                title = title_text(title_limit)
+                _width, title_h = title.size(title_limit, 100000)
+            rows, row = python_list(), python_list()
+            used = row_height = legend_height = 0
+            for part, width, height, before in cells:
+                step = gap + before if row else 0
+                if row and used + step + width > room:
+                    rows.append(tuple(row))
+                    legend_height += row_height + gap
+                    row, used, row_height, step = python_list(), 0, 0, 0
+                row.append(part)
+                used += step + width
+                row_height = max(row_height, height)
+            rows.append(tuple(row))
+            legend_height += row_height + gap
+            main_height = max(stock_height - 2 * outer, close_size, int(icon_h), int(title_h))
+            result = (2 * outer + main_height + legend_height, main_height, False, icon, title, faded, tuple(rows))
+        cache.clear()
+        cache[key] = result
+        return result
+
     def urm_map_view():
         return getattr(_urmm_st, "view", None) or _URMMView()
 

@@ -15,7 +15,7 @@ screen urmk_code_view(code, title, marked=(), note=None):
         $ _urmkvH = config.screen_height - 2 * urmk_px(16)
         $ _urmkvGut = urmk_px(48)
         $ _urmkvRoom = _urmkvW - 2 * urmk_px(16) - _urmkvGut - urmk_px(14) - urmk_px(24)
-        $ _urmkvBar = urmk_px(6)
+        $ _urmkvBar = urmk_px(URMK_CODE_SHAPE['scrollbar-width'])
         $ _urmkvInk = URMK_CODE_COLOURS
         key 'K_ESCAPE' action Function(urmk_code_close)
         key 'game_menu' action Function(urmk_code_close)
@@ -56,14 +56,14 @@ screen urmk_code_view(code, title, marked=(), note=None):
                                 xoffset urmk_px(24)
                                 frame:
                                     style 'urmk_frame'
-                                    background urmk_pill(urmk_colour('accent-ink'), urmk_px(3))
+                                    background urmk_pill(urmk_colour('accent-ink'), urmk_px(URMK_CODE_SHAPE['note-radius']))
                                     yalign 0.5
                                     null width urmk_px(14) height urmk_px(14)
                                 add urmk_word(note, style='urmk_s', color=urmk_colour('ink-muted'), yalign=0.5, xmaximum=_urmkvW - urmk_px(80))
                             null height urmk_px(12)
                     frame:
                         style 'urmk_frame'
-                        background urmk_pill(_urmkvInk['ground'], urmk_px(10))
+                        background urmk_pill(_urmkvInk['ground'], urmk_px(URMK_CODE_SHAPE['ground-radius']))
                         xmargin urmk_px(16)
                         ypadding urmk_px(4)
                         viewport:
@@ -75,13 +75,13 @@ screen urmk_code_view(code, title, marked=(), note=None):
                             # both bars are the view's own: a game's
                             # horizontal bar can have no height (FINDINGS)
                             scrollbar_ysize _urmkvBar
-                            scrollbar_base_bar urmk_pill(_urmkvInk['bar'], urmk_px(3))
-                            scrollbar_thumb urmk_pill(_urmkvInk['thumb'], urmk_px(3))
+                            scrollbar_base_bar urmk_pill(_urmkvInk['bar'], urmk_px(URMK_CODE_SHAPE['scrollbar-radius']))
+                            scrollbar_thumb urmk_pill(_urmkvInk['thumb'], urmk_px(URMK_CODE_SHAPE['scrollbar-radius']))
                             scrollbar_thumb_offset 0
                             scrollbar_unscrollable 'hide'
                             vscrollbar_xsize _urmkvBar
-                            vscrollbar_base_bar urmk_pill(_urmkvInk['bar'], urmk_px(3))
-                            vscrollbar_thumb urmk_pill(_urmkvInk['thumb'], urmk_px(3))
+                            vscrollbar_base_bar urmk_pill(_urmkvInk['bar'], urmk_px(URMK_CODE_SHAPE['scrollbar-radius']))
+                            vscrollbar_thumb urmk_pill(_urmkvInk['thumb'], urmk_px(URMK_CODE_SHAPE['scrollbar-radius']))
                             vscrollbar_thumb_offset 0
                             vscrollbar_unscrollable 'hide'
                             side_spacing urmk_px(4)

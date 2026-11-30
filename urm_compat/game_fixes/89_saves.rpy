@@ -1078,7 +1078,7 @@ init 999 python:
         return _urmsv_made(("dashes", height), make)
 
     def urmsv_veil(width, height):
-        return Fixed(urmk_pill("#0b1a308c", urmk_px(8)), xysize=(width, height))
+        return Fixed(urmk_pill(urmk_colour("save-drag-fill"), urmk_px(URMK_SAVE_RADII["drag"])), xysize=(width, height))
 
     def urmsv_thumb(slot, width, height):
         """A save's picture at that size, or a quiet ground without one."""
@@ -1088,7 +1088,7 @@ init 999 python:
         except Exception:
             shot = None
         if shot is None:
-            return Fixed(urmk_pill(urmk_colour("plain-bg"), urmk_px(8)), xysize=(width, height))
+            return Fixed(urmk_pill(urmk_colour("plain-bg"), urmk_px(URMK_SAVE_RADII["name"])), xysize=(width, height))
         return Fixed(im.Scale(shot, width, height), xysize=(width, height))
 
     # ---- the keys: each only while its setting is on, so an unused key

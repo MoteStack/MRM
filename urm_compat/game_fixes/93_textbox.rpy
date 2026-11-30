@@ -6,34 +6,42 @@ init 999 python:
     _urm_setting_add("urmcTextboxOpacity", 100)
 
     def _urmtb_glass():
-        radius = max(3, urmk_px(18))
+        look = URMK_TEXTBOX_GLASS
+        radius = max(3, urmk_px(look["radius"]))
+        red, green, blue = look["rgb"]
+        opacity = look["opacity"]
         size = radius * 2 + 4
         box = (0, 0, size, size)
 
         def pixel(x, y):
             distance = _urmk_distance(x + 0.5, y + 0.5, box, radius)
             coverage = _urmk_cover(distance)
-            edge = coverage - _urmk_cover(distance + 1)
-            light = 0.42 if y < radius else 0.26
-            r, g, b, a = _urmk_lay((255, 255, 255, 255), edge * light,
-                                   32.0 / 255 * 0.82 * coverage,
-                                   35.0 / 255 * 0.82 * coverage,
-                                   42.0 / 255 * 0.82 * coverage, 0.82 * coverage)
+            edge = coverage - _urmk_cover(distance + look["rim-width"])
+            light = look["upper-rim"] if y < radius else look["lower-rim"]
+            r, g, b, a = _urmk_lay(look["rim-rgba"], edge * light,
+                                   red / 255.0 * opacity * coverage,
+                                   green / 255.0 * opacity * coverage,
+                                   blue / 255.0 * opacity * coverage, opacity * coverage)
             return (int(255 * r / a), int(255 * g / a), int(255 * b / a), int(255 * a)) if a else (0, 0, 0, 0)
 
         picture = im.Data(_urmk_png(size, size, pixel, True), "urmtb_glass.png")
         return Frame(picture, radius + 1, radius + 1)
 
     def _urmtb_fade():
-        height = max(3, urmk_px(160))
+        height, rgb, pivot_percent, mid, end = URMK_TEXTBOX_FADE
+        height = max(3, urmk_px(height))
+        pivot = pivot_percent / 100.0
+        last = (100 - pivot_percent) / 100.0
 
         def pixel(_x, y):
             fraction = float(y) / (height - 1)
-            if fraction < 0.70:
-                alpha = 173 * fraction / 0.70
+            if fraction < pivot:
+                alpha = mid * fraction / pivot
+            elif y == height - 1:
+                alpha = end
             else:
-                alpha = 173 + 28 * (fraction - 0.70) / 0.30
-            return (16, 17, 22, int(alpha))
+                alpha = mid + (end - mid) * (fraction - pivot) / last
+            return rgb + (int(alpha),)
 
         picture = im.Data(_urmk_png(2, height, pixel), "urmtb_fade.png")
         return Frame(picture, 0, 0)
@@ -46,7 +54,7 @@ init 999 python:
         group.add("DejaVuSans.ttf", None, None)
         return group
 
-    _URMTB_FONTS = (_urmtb_font("medium"), _urmtb_font("bold"))
+    _URMTB_FONTS = (_urmtb_font(URMK_TEXTBOX_TEXT["dialogue-weight"]), _urmtb_font(URMK_TEXTBOX_TEXT["speaker-weight"]))
 
     def _urmtb_alpha(background, opacity):
         if background is None or opacity == 0:
@@ -125,8 +133,11 @@ init 999 python:
         layout = renpy.display.layout
         glass = visual == "glass"
         align = 0.0 if glass else 0.5
-        for widget, size, colour, kit_font in ((words, 45, "#f2f3f5", _URMTB_FONTS[0]),
-                                               (name, 34, name_colour, _URMTB_FONTS[1])):
+        look = URMK_TEXTBOX_TEXT
+        outline = (urmk_px(look["outline-width"]), look["outline-ink"], 0, urmk_px(look["outline-drop"]))
+        for widget, size, colour, kit_font in (
+                (words, look["dialogue-size"], look["dialogue-ink"], _URMTB_FONTS[0]),
+                (name, look["speaker-size"], name_colour, _URMTB_FONTS[1])):
             if widget is not None:
                 saved = getattr(widget, "_urmtb_original_style", None)
                 font = (saved[1] if saved else widget.style).font
@@ -137,7 +148,7 @@ init 999 python:
                                   xminimum=0, xmaximum=None, yminimum=0, ymaximum=None,
                                   xfill=False, yfill=False, text_align=align,
                                   size=urmk_px(size), color=colour, font=font,
-                                  outlines=[(urmk_px(2), "#0f1013b0", 0, urmk_px(1))]))
+                                  outlines=[outline]))
         contents = layout.MultiBox(layout="vertical", spacing=urmk_px(6), xfill=True)
         if name is not None:
             contents.add(name)
@@ -169,7 +180,7 @@ init 999 python:
         if (visual in _URMTB_BACKS and window in root.children and text_name
                 and (separate is not None or sorted(_urmtb_only_words(window.get_child(), words, name)) ==
                      (sorted((id(name), id(words))) if name is not None else [id(words)]))):
-            colour = sd.widget_properties.get("who", {}).get("color", "#f5d5b6")
+            colour = sd.widget_properties.get("who", {}).get("color", URMK_TEXTBOX_TEXT["speaker-ink"])
             caption = _urmtb_caption(visual, opacity, words, name, colour)
             root.children[root.children.index(window)] = caption
             if separate is not None:

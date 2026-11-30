@@ -918,14 +918,14 @@ init 999 python:
 
     _URMI_DONE_SHOWN_FOR = 4.0
 
-    def _urmi_progress_text(st, at):
-        """DynamicDisplayable body: redraws itself, needs no interaction."""
+    def _urmi_progress_message():
+        """Progress text, if any, and when the UI should request it again."""
 
         import time
 
         index = _urmi_index()
         if index is None:
-            return (Null(), None)
+            return (None, None)
 
         if index.state == "building":
             total = max(index.total, 1)
@@ -936,7 +936,7 @@ init 999 python:
         elif index.state == "ready":
             finished = getattr(index, "finished_at", None)
             if finished is None or time.time() - finished > _URMI_DONE_SHOWN_FOR:
-                return (Null(), None)
+                return (None, None)
             message = ("URM: script read - %d checks on %d names found"
                        % (index.check_count(), len(index.reads)))
             again = 0.5
@@ -944,40 +944,26 @@ init 999 python:
         elif index.state == "failed":
             finished = getattr(index, "finished_at", None)
             if finished is None or time.time() - finished > _URMI_DONE_SHOWN_FOR * 2:
-                return (Null(), None)
+                return (None, None)
             message = "URM: could not read the script; prophecy features are off"
             again = 0.5
 
         else:
-            return (Null(), 0.25)
+            return (None, 0.25)
 
-        # Plain ASCII and an explicit outline: this is drawn over whatever the
-        # game's own font and colours are, before any of URM's styling exists.
-        return (Text(message, size=16, color="#ffffffdd",
-                     outlines=((2, "#000000aa", 0, 0),)), again)
+        return (message, again)
 
     # Our screens' layer: URM's, or without URM our own (00_urm_fixes).
     _urmi_layer = _urm_own_layer
 
-    def _urmi_interact():
-        """Show the corner line in this context if there is anything to say."""
-
+    def _urmi_progress_visible():
+        """Whether the index is still in its reporting interval."""
         index = _urmi_index()
         if index is None:
-            return
-        # Once the line has said its piece, stop looking every interaction.
+            return False
         finished = getattr(index, "finished_at", None)
-        if index.state != "building" and finished and \
-                __import__("time").time() - finished > _URMI_DONE_SHOWN_FOR * 2:
-            return
-        try:
-            if not renpy.get_screen("urmi_progress", layer=_urmi_layer):
-                renpy.show_screen("urmi_progress", _layer=_urmi_layer)
-        except Exception:
-            pass
-
-    if _urmi_interact not in config.interact_callbacks:
-        config.interact_callbacks.append(_urmi_interact)
+        return (index.state == "building" or not finished or
+                __import__("time").time() - finished <= _URMI_DONE_SHOWN_FOR * 2)
 
 
 # ---------------------------------------------------------------------------

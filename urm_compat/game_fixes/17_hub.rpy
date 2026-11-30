@@ -65,7 +65,7 @@ init 999 python:
     _urm_section_add("skipping", "Skipping", u"\ue01f", order=10)
     _urm_section_add("story", "Story help", u"\uf184", order=20)
     _urm_section_add("game", "Game", u"\uea28", order=30, scroll=True)
-    _urm_section_add("look", "Look", u"\ue262", order=40)
+    _urm_section_add("look", "Look", u"\ue262", order=40, scroll=True)
 
     _urm_entry_add("settings", "Settings", u"\ue8b8", lambda: urmh_settings(), more=True,
                    group=9)
@@ -332,10 +332,64 @@ init 999 python:
         return [(words, Function(_urm_row_pick, view.name, value, all_games) if enabled else None, have == value)
                 for words, value in view.options]
 
+    try:
+        _URMHAdjustmentBase = renpy.display.behavior.Adjustment
+        _URMHDisplayableBase = renpy.display.core.Displayable
+    except AttributeError:
+        _URMHAdjustmentBase = _URMHDisplayableBase = python_object
+
+    class _URMHReleaseAdjustment(_URMHAdjustmentBase):
+        """Preview a pointer drag with the native Bar, saving on release."""
+
+        def __init__(self, span, value, commit):
+            super(_URMHReleaseAdjustment, self).__init__(
+                range=span, value=value, step=1, changed=self._changed)
+            self.committed = value
+            self.commit = commit
+            self.pointer_drag = False
+
+        def _save(self, value):
+            if value != self.committed:
+                self.committed = value
+                self.commit(value)
+
+        def _changed(self, value):
+            if not self.pointer_drag:
+                self._save(value)
+
+        def round_value(self, value, release):
+            import pygame_sdl2
+            value = super(_URMHReleaseAdjustment, self).round_value(value, release)
+            if release:
+                self.pointer_drag = False
+                self._save(value)
+            else:
+                ev = renpy.game.interface.last_event
+                self.pointer_drag = ev is not None and ev.type in (
+                    pygame_sdl2.MOUSEBUTTONDOWN, pygame_sdl2.MOUSEMOTION)
+            return value
+
+    class _URMHPercentReadout(_URMHDisplayableBase):
+        def __init__(self, adjustment, minimum, **properties):
+            super(_URMHPercentReadout, self).__init__(**properties)
+            self.adjustment, self.minimum = adjustment, minimum
+
+        def per_interact(self):
+            self.adjustment.register(self)
+
+        def render(self, width, height, st, at):
+            word = urmk_word('%d%%' % (self.minimum + self.adjustment.value), style='urmk_s',
+                             xsize=urmk_px(44))
+            return renpy.render(word, width, height, st, at)
+
     def urmh_percent_adjustment(name, value, all_games):
+        row = _urm_offers().rows[name]
+        low, high = row.percent
         def changed(new):
-            _urm_row_pick(name, new, all_games)
-        return ui.adjustment(range=100, value=value, step=1, changed=changed)
+            _urm_row_pick(name, low + new, all_games)
+        if row.percent_release:
+            return _URMHReleaseAdjustment(high - low, value - low, changed)
+        return ui.adjustment(range=high - low, value=value - low, step=1, changed=changed)
 
     # ---- shown at every interaction while the game runs
 
