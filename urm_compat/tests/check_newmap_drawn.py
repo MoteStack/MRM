@@ -243,6 +243,9 @@ init 1999 python:
         was_here = getattr(store, "_urmsg_here", None)
         was_stack = getattr(store, "_urmsg_live_stack", None)
         try:
+            _nmd_route_world(check)
+            _nmd_rounding(check)
+            _nmd_rail_clipping(check)
             store.carol_trust, store.nerve, store.carol_nerve, store.branch = 0, 0, 1, "Jill"
             _urmsg_stretches()
 
@@ -702,7 +705,188 @@ label nmd_goal_types:
     return
 '''
 
-PROBE_FILES = {"nmd_story.rpy": (STORY + SHORT_CHECKS + WRAPPED + CROWDED_CHECK + CAPTION_GOAL).encode("utf-8")}
+ROUTE_WORLD = '''
+label nmd_world_entry:
+    menu:
+        "Open the cabin":
+            "The door opens."
+        "Walk through the galley":
+            "The cook waves."
+    "First shared line."
+    call nmd_world_call from nmd_world_resume
+    "After return."
+    jump nmd_world_forks
+
+label nmd_world_call:
+    "Call line."
+    return
+
+label nmd_world_forks:
+    "Current shared line."
+    "Shared final line."
+    menu:
+        "Take the port passage":
+            menu:
+                "Inspect the port lantern":
+                    "The flame flickers."
+                "Look through the porthole":
+                    "A boat drifts past."
+            jump nmd_world_deck
+        "Take the starboard passage":
+            menu:
+                "Inspect the starboard lantern":
+                    "The wick is dry."
+                    jump nmd_world_deck
+                "Follow the sound":
+                    jump expression nmd_world_unknown()
+    return
+
+label nmd_world_deck:
+    "The rain hits the deck."
+    menu:
+        "Turn at the mast":
+            pass
+        "Stand by the rail":
+            pass
+    return
+'''
+ROUTE_WORLD += "\n".join(
+    '\nlabel nmd_world_long_%d:\n    "Another line."\n%s\n' %
+    (i, "    jump nmd_world_long_%d" % (i + 1) if i < 26 else "    return")
+    for i in range(27)
+)
+ROUTE_WORLD += '''
+label nmd_world_budget:
+    menu:
+        "Take the shorter way":
+            "One lantern line."
+            jump nmd_world_deck
+        "Take the longer way":
+%s
+            jump nmd_world_deck
+''' % said("A long route", 500, 12)
+
+PROBE_CODE += '''
+    def _nmd_rounding(check):
+        def card(w, h, x, y, scale):
+            view = renpy.Render(w, h)
+            _urmnm_canvas_rect(view, "#247657", 7, x, y, w - 4, h - 4, scale)
+            return renpy.display.draw.render_to_texture(view, True)
+
+        for scale in (1., 1.3):
+            image = card(44, 32, 2, 2, scale)
+            pixels = [image.get_at((x, y))[3] for x in range(2, 12) for y in range(2, 12)]
+            check("Story line corners have fractional coverage at scale %.1f" % scale,
+                  pixels.count(0) > 0 and pixels.count(255) > 0 and
+                  sum(0 < alpha < 255 for alpha in pixels) >= 5,
+                  "alpha values: %s" % sorted(set(pixels)))
+            upright = card(44, 32, 0, 0, scale)
+            clipped = card(44, 32, -3, -2, scale)
+            check("Story line corners are clipped without reshaping at scale %.1f" % scale,
+                  all(clipped.get_at((x, y)) == upright.get_at((x + 3, y + 2))
+                      for x in range(41) for y in range(30)))
+
+    def _nmd_rail_clipping(check):
+        def rail(a, b, width):
+            view = renpy.Render(44, 44)
+            _urmnm_canvas_rail(view.canvas().get_surface(), "#486375", width, a, b)
+            return renpy.display.draw.render_to_texture(view, True)
+
+        for width in (1, 2, 3, 5):
+            upright = rail((2, 10), (32, 10), width)
+            clipped = rail((-8, 0), (22, 0), width)
+            check("Story line rails clip cleanly at width %d" % width,
+                  all(clipped.get_at((x, y)) == upright.get_at((x + 10, y + 10))
+                      for x in range(30) for y in range(15)))
+
+    def _nmd_route_world(check):
+        lookup = renpy.game.script.lookup
+        block = lookup("nmd_world_entry").block
+        menu = block[0]
+        call = next(node for node in block if type(node).__name__ == "Call")
+        direct = block[-1]
+        callee = lookup("nmd_world_call")
+        line, returned = callee.block[0], callee.block[-1]
+        landing = lookup("nmd_world_forks")
+        here = landing.block[0]
+        main = ((), ())
+        frame = ((call.name,), (call.next.name,))
+        receipts = (
+            ("Menu", menu.name, menu.items[0][2][0].name, main, main),
+            ("Call", call.name, callee.name, main, frame),
+            ("Label", callee.name, line.name, frame, frame),
+            ("Return", returned.name, call.next.name, frame, main),
+            ("Jump", direct.name, landing.name, main, main),
+            ("Label", landing.name, here.name, main, main),
+        )
+        for step in _urmnm_route_plan_steps(here, main, receipts, (), False):
+            if isinstance(step, _URMSGDone):
+                plan = step.result
+        check("the Story line count crosses labels, a call and its return",
+              (plan.stretch.advanced, plan.stretch.count) == (3, 5),
+              repr((plan.stretch.advanced, plan.stretch.count)))
+        check("the selected choice remains in Story line history",
+              [item.choice for item in plan.past] == ["Open the cabin"])
+        arms = {arm.caption: arm for region in plan.regions if region.fork
+                for arm in region.fork.arms}
+        check("independent future forks share the deck line once",
+              "Inspect the port lantern" in arms and "Turn at the mast" in arms
+              and "Inspect the starboard lantern" in arms
+              and arms["Inspect the starboard lantern"].count == 1
+              and sum(region.stretch.cue == "The rain hits the deck."
+                      for region in plan.regions) == 1, repr(sorted(arms)))
+        check("an opaque destination stays open without a finite count",
+              "Follow the sound" in arms and arms["Follow the sound"].ending == "unknown"
+              and arms["Follow the sound"].count is None)
+
+        fork = next(node for node in landing.block if type(node).__name__ == "Menu")
+        starboard = fork.items[1][2][0]
+        lantern = starboard.items[0][2]
+        jump = lantern[-1]
+        deck = lookup("nmd_world_deck")
+        first_line = deck.block[0]
+        travelled = receipts + (
+            ("Menu", fork.name, starboard.name, main, main),
+            ("Menu", starboard.name, lantern[0].name, main, main),
+            ("Jump", jump.name, deck.name, main, main),
+            ("Label", deck.name, first_line.name, main, main),
+        )
+        for step in _urmnm_route_plan_steps(first_line, main, travelled, (), False):
+            if isinstance(step, _URMSGDone):
+                plan = step.result
+        check("the live count starts again on the first shared line",
+              (plan.stretch.advanced, plan.stretch.count) == (0, 1),
+              repr((plan.stretch.advanced, plan.stretch.count)))
+
+        long_route = []
+        for i in range(27):
+            location = lookup("nmd_world_long_%d" % i)
+            current = location.block[0]
+            long_route.append(("Label", location.name, current.name, main, main))
+            if i < 26:
+                jump = location.block[-1]
+                long_route.append(("Jump", jump.name, "nmd_world_long_%d" % (i + 1), main, main))
+        for step in _urmnm_route_plan_steps(current, main, tuple(long_route[-_URMNM_ROUTE_LIMIT:]), (), False):
+            if isinstance(step, _URMSGDone):
+                plan = step.result
+        check("a truncated journal retains the known forward path without a fraction",
+              plan.stretch.count is None and plan.stretch.advanced is None and not plan.stretch.open_end,
+              repr(plan.stretch))
+
+        fork = lookup("nmd_world_budget").block[0]
+        short = fork.items[0][2]
+        receipts = (("Menu", fork.name, short[0].name, main, main),
+                    ("Jump", short[-1].name, deck.name, main, main),
+                    ("Label", deck.name, first_line.name, main, main))
+        for step in _urmnm_route_plan_steps(first_line, main, receipts, (), False):
+            if isinstance(step, _URMSGDone):
+                plan = step.result
+        check("an unfinished alternate route cannot certify the interval start",
+              plan.stretch.count is None and plan.stretch.advanced is None and not plan.stretch.open_end,
+              repr(plan.stretch))
+'''
+
+PROBE_FILES = {"nmd_story.rpy": (STORY + SHORT_CHECKS + WRAPPED + CROWDED_CHECK + CAPTION_GOAL + ROUTE_WORLD).encode("utf-8")}
 PROBE_ENTRY = "_nmd_probe"
 PROBE_PIC_ENV = "URMNMD_PICTURES"
 PROBE_TAG_ENV = "URMNMD_TAG"

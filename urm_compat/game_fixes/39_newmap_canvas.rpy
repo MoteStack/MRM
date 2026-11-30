@@ -16,6 +16,14 @@ init 999 python:
         "taken": ("#006953", 3), "ahead": ("#486375", 2),
         "unknown": ("#536168", 2), "gap": ("#96A8AA", 1),
     }
+    _URMNM_CANVAS_MARKS = {
+        "check": (("#774705", 8),),
+        "here": (("#185499", 11), ("#EDF6FF", 9), ("#185499", 5)),
+        "unknown": (("#536168", 5), ("#EEF2EF", 3)),
+        "focus": (("#805412", 15),),
+        "entry": (("#006953", 5),),
+        "end": (("#486375", 4),),
+    }
     _URMNM_CANVAS_TEXT = {
         "header": ("#152F3A", None, 21, True),
         "context": ("#415861", None, 14, True),
@@ -88,16 +96,20 @@ init 999 python:
             self.anchors = python_dict()
             self.roles = python_set()
             self.here = None
+            self.origin = (0, 0)
+            self.frontier = ()
 
         def rail(self, points, kind="ahead"):
             self.edges.extend((a, b, kind) for a, b in zip(points, points[1:]) if a != b)
             self.width = max(self.width, max(point[0] for point in points) + 36)
+            self.height = max(self.height, max(point[1] for point in points) + _URMNM_WORLD_FOOT + 44)
 
         def dot(self, x, y, kind):
             self.figures.append((kind, x, y))
 
         def card(self, x, y, w, h, forecast=False):
             self.figures.append(("card", x, y, w, h, forecast))
+            self.height = max(self.height, y + h + _URMNM_WORLD_FOOT + 12)
             self.roles.add("forecast" if forecast else "card")
 
         def span(self, words, role):
@@ -117,6 +129,7 @@ init 999 python:
             self.labels.append((words, left, baseline, width, role, action))
             self.roles.add(role)
             self.width = max(self.width, left + width + 26)
+            self.height = max(self.height, baseline + _URMNM_WORLD_FOOT + 12)
             return width
 
         def row_width(self, atoms):
@@ -198,173 +211,228 @@ init 999 python:
         if not arm.hidden and (check or not arm.rows):
             layout.label(_urmnm_canvas_quote(arm.cue), x + 12, baseline, "lines")
 
-    def _urmnm_canvas_branch_steps(layout, plan, fork_x, base_x, y, width, rails):
-        fork = plan.fork
-        join_x = base_x + width + (33 if fork.kind == "If" else 61)
-        ends = python_list()
+    def _urmnm_canvas_branch_steps(layout, fork, fork_x, base_x, y, width, rails, key):
+        end = base_x + width
+        join_x = end + (33 if fork.kind == "If" else 61)
+        exits = python_list()
         low, high = min(y, rails[0]), max(y, rails[-1])
         layout.rail(((fork_x, low), (fork_x, high)))
-        if fork.continuation is not None:
+        join = fork.continuation
+        if join is not None:
             layout.rail(((join_x, low), (join_x, high)))
-        for arm, rail in zip(fork.arms, rails):
+        for at, (arm, rail) in enumerate(zip(fork.arms, rails)):
             layout.rail(((fork_x, rail), (base_x, rail)))
-            end = base_x + width
+            anchor = None
             if arm.ending == "unknown":
-                cap = max(543, end + 57)
+                cap = end + 57
                 layout.rail(((end, rail), (cap, rail)), "unknown")
                 layout.dot(cap, rail, "unknown")
-            elif fork.continuation is not None:
-                layout.rail(((end, rail), (join_x, rail)))
-            elif arm.ending == "loop":
-                loop_y = max(160, (rails[0] + rails[1]) / 2 + 2) if len(rails) > 1 else rail
-                loop_x = end + 79
-                layout.rail(((end, rail), (loop_x, rail), (loop_x, loop_y), (loop_x + 178, loop_y)))
-                layout.dot(loop_x + 131, loop_y, "merge")
-                ends.append((arm.target, loop_x + 131, loop_y))
-            elif isinstance(arm.ending, tuple):
-                return_x = max(end + 112, 598)
-                layout.rail(((end, rail), (return_x, rail)))
-                if arm.ending[1] is not None:
-                    layout.dot(return_x, rail, "merge")
-                    layout.label(u"Return", return_x, rail + 28, "note", .5)
-                    layout.interval(arm.ending[1], return_x, return_x + 218, rail)
-                    layout.rail(((return_x + 218, rail), (return_x + 420, rail)))
+            elif arm.next is not None:
+                if arm.target:
+                    anchor = end + 35, rail
+                if arm.ending == "return":
+                    finish = end + 104
+                    layout.rail(((end, rail), (finish, rail)))
+                    layout.label(u"Return", finish, rail + 28, "note", .5)
+                    exits.append((arm.next, (finish, rail)))
                 else:
-                    layout.label(u"Return", return_x + 10, rail + 5, "label")
+                    exits.append((arm.next, (end, rail)))
+            elif join is not None:
+                layout.rail(((end, rail), (join_x, rail)))
+                if arm.target:
+                    anchor = end + 26, rail
+            elif arm.ending == "loop":
+                loop_x, loop_y = end + 79, rail + 58
+                layout.rail(((end, rail), (loop_x, rail), (loop_x, loop_y), (loop_x + 178, loop_y)))
+                anchor = loop_x + 131, loop_y
             else:
                 layout.rail(((end, rail), (end + 160, rail)))
+                if arm.target:
+                    anchor = end + 35, rail
+            if anchor is not None:
+                layout.dot(anchor[0], anchor[1], "merge")
+            _urmnm_canvas_arm(layout, arm, base_x, rail, width, anchor, fork.kind == "If", (key, at))
             yield None
-        if fork.continuation is not None:
+        if join is not None:
             layout.dot(join_x, y, "merge")
-            layout.interval(plan.tail, join_x, join_x + 232, y)
-            layout.rail(((join_x + 232, y), (join_x + 460, y)))
-        yield _URMSGDone(tuple(ends))
+            exits.append((join, (join_x, y)))
+        yield _URMSGDone(tuple(exits))
 
-    def _urmnm_canvas_fork_steps(layout, plan):
-        fork, span = plan.fork, plan.stretch
+    def _urmnm_canvas_fork_steps(layout, fork, x, y, root=False, cue=False, key=None):
         check = fork.kind == "If"
         loops = any(arm.ending == "loop" for arm in fork.arms)
         unknown = any(arm.ending == "unknown" for arm in fork.arms)
         tall = len(fork.arms) > 2
-        fork_x, base_x, minimum = (181, 212, 325) if check and tall else (210, 246, 315) if check else (
-            (193, 232, 259) if loops else (232, 249, 237) if unknown and span.cue else
-            (211, 228, 237) if unknown else (226, 262, 270))
+        if root:
+            fork_x, base_x, minimum = (181, 212, 325) if check and tall else (210, 246, 315) if check else (
+                (193, 232, 259) if loops else (232, 249, 237) if unknown and cue else
+                (211, 228, 237) if unknown else (226, 262, 270))
+            fork_x, base_x = x + fork_x, x + base_x
+        else:
+            fork_x, base_x, minimum = x, x + 36, 270
         width = minimum
         for arm in fork.arms:
             width = max(width, _urmnm_canvas_arm_w(layout, arm, check))
             yield None
-        if not tall:
-            rails = (157, 387) if not unknown else (168, 385)
-            if len(fork.arms) == 1:
-                rails = (_URMNM_MAIN_Y,)
+        if root and len(fork.arms) <= 2:
+            rails = (y,) if len(fork.arms) == 1 else (y - 133, y + 97) if not unknown else (y - 122, y + 95)
         else:
-            y = 82 if check else 128
             rails = python_list()
-            for at, arm in enumerate(fork.arms):
-                rails.append(y)
-                minimum_gap = 75 if check else 150 if at == 0 else 142
-                y += max(minimum_gap, _urmnm_canvas_arm_h(arm, check) + (16 if check else 25))
-            layout.height = max(layout.height, y + 43)
-        middle = _URMNM_MAIN_Y
-        if plan.at_fork:
-            if plan.history and not span.count:
-                layout.interval(plan.history, 24, fork_x, middle, taken=True)
-            elif span.count or span.cue:
-                layout.interval(span, 24, fork_x, middle, taken=True)
-            else:
-                layout.rail(((27, middle), (fork_x, middle)), "gap")
-            layout.here = fork_x, middle
-        elif span.advanced is not None and span.count:
-            fraction = span.advanced / float(span.count)
-            inset = layout.span(_urmnm_canvas_quote(span.cue), "lines") / 2.0 + 12
-            start = max((inset - fraction * fork_x) / (1 - fraction),
-                        112 if plan.history else 21 if fraction else 92)
-            at = start + (fork_x - start) * fraction
-            layout.rail(((18, middle), (start, middle)), "taken")
-            if plan.history:
-                layout.here = at, middle
-                layout.rail(((at, middle), (fork_x, middle)))
-                layout.label(_urmnm_canvas_count(plan.history.count), (18 + start)/2., middle - 17, "lines", .5)
-                layout.label(_urmnm_canvas_count(span.count, None if span.advanced == 0 else span.advanced),
-                             (start + fork_x)/2., middle - 17, "lines", .5)
-                layout.label(_urmnm_canvas_quote(span.cue), (start + fork_x)/2., middle + 28, "lines", .5)
-            else:
-                layout.interval(span, start, fork_x, middle, at=at)
-        else:
-            layout.here = max(92, fork_x - 120), middle
-            layout.interval(span, 24, fork_x, middle, at=layout.here[0])
+            step = y - (208 if root and check else 162 if root else 0)
+            for arm in fork.arms:
+                rails.append(step)
+                step += max(75 if check else 142, _urmnm_canvas_arm_h(arm, check) + 22)
+            if not root:
+                shift = int((rails[-1] - rails[0]) / 2)
+                rails = tuple(rail - shift for rail in rails)
         if check:
-            layout.dot(fork_x, middle, "check")
+            layout.dot(fork_x, y, "check")
             layout.roles.add("check")
-        for one in _urmnm_canvas_branch_steps(layout, plan, fork_x, base_x, middle, width, rails):
-            if isinstance(one, _URMSGDone):
-                ends = one.result
+        for result in _urmnm_canvas_branch_steps(layout, fork, fork_x, base_x, y, width, rails, key):
+            if isinstance(result, _URMSGDone):
+                yield _URMSGDone((fork_x, result.result))
             else:
                 yield None
-        for index, (arm, rail) in enumerate(zip(fork.arms, rails)):
-            anchor = None
-            if arm.target:
-                known = next(((x, y) for n, x, y in ends if n is arm.target), None)
-                if known is None:
-                    x = base_x + width + 26 if fork.continuation is not None else max(521, base_x + width + 35)
-                    known = x, rail
-                    text_y = rail - 27
-                    layout.label(arm.target.name, x, text_y, "label", .5)
-                    layout.dot(x, rail, "merge")
-                else:
-                    if not any(label[0] == arm.target.name and label[4] == "label" for label in layout.labels):
-                        layout.label(arm.target.name, known[0], known[1] - 20, "label", .5)
-                anchor = known
-            _urmnm_canvas_arm(layout, arm, base_x, rail, width, anchor, check, key=index)
-            yield None
 
-    def _urmnm_canvas_straight(layout, plan):
-        middle = _URMNM_MAIN_Y
-        span, arm = plan.stretch, plan.previous
-        long = bool(span.count and span.count >= 20)
-        if arm is not None and not long:
-            width = max(246, _urmnm_canvas_arm_w(layout, arm, False))
-            start = max(457, width + 160)
-            direct = arm.target is not None and arm.target is span.first
-            _urmnm_canvas_arm(layout, arm, 35, middle, width, (start, middle) if direct else None)
-            layout.rail(((10, middle), (35, middle)), "taken")
-            layout.rail(((35 + width, middle), (start, middle)), "taken")
+    def _urmnm_canvas_history(layout, past, width, y):
+        x = 24
+        for item in past:
+            advance = max(180, layout.span(item.choice, "title") + 30)
+            layout.rail(((x - 14, y), (x + advance + 30, y)), "taken")
+            layout.card(x, y - 20, advance, 39)
+            layout.label(item.choice, x + 12, y + 5, "title")
+            x += advance + 42
+        if past:
+            layout.rail(((x - 14, y), (width + 24, y)), "taken")
+
+    def _urmnm_canvas_main_interval(layout, span, start, end, y):
+        fraction = (span.advanced or 0) / float(span.count or 1)
+        at = start + (end - start) * fraction
+        layout.interval(span, start, end, y, at=at)
+
+    def _urmnm_canvas_link(layout, waiting, placed, start, point):
+        if start in placed:
+            x, y = placed[start]
+            left, rail = point
+            layout.rail(((left, rail), (left + 24, rail), (left + 24, y), (x, y)))
+            layout.dot(x, y, "merge")
         else:
-            start = 102 if long else max(92, layout.span(_urmnm_canvas_quote(span.cue), "lines") / 2.0 + 12)
-            layout.rail(((24, middle), (start, middle)), "taken" if not plan.gap else "gap")
-        finish = start + (568 if long else 148 if arm else 220)
-        at = start + (finish - start) * (span.advanced or 0) / float(span.count or 1)
-        layout.interval(span, start, finish, middle, at=at)
-        if arm is not None and arm.target is not None and arm.target is span.first:
-            baseline = middle + 58
-            if long:
-                layout.dot(start, middle, "entry")
-                progress = _urmnm_canvas_count(span.count, span.advanced)
-                needed = (layout.span(progress, "lines") + layout.span(arm.target.name, "label")) / 2.0
-                baseline = middle - (44 if at - start < needed + 5 else 26)
-            layout.label(arm.target.name, start, baseline, "label", .5)
-        if plan.tail is not None:
-            layout.dot(finish, middle, "merge")
-            if type(span.last).__name__ == "Return":
-                layout.label(u"Return", finish, middle + 28, "note", .5)
-            layout.interval(plan.tail, finish, finish + (36 if long else 226), middle)
-            layout.rail(((finish + (36 if long else 226), middle), (finish + 454, middle)))
-            if plan.replay and type(plan.tail.last).__name__ == "Python":
-                source = getattr(plan.tail.last.code, "source", u"")
-                if isinstance(source, _urmsg_texts) and source.strip() == "renpy.end_replay()":
-                    layout.label(u"End Replay", finish + 436, middle - 22, "context", .5)
+            waiting.setdefault(start, []).append(point)
+
+    def _urmnm_canvas_regions(layout, plan, exits):
+        waiting = python_dict()
+        placed = python_dict()
+        rows = python_list()
+        for start, point in exits:
+            waiting.setdefault(start, []).append(point)
+        for region in plan.regions:
+            incoming = waiting.pop(region.start, ())
+            if not incoming:
+                continue
+            source_x, source_y = incoming[0]
+            x = max(point[0] for point in incoming)
+            y = source_y
+            if len(incoming) > 1:
+                y = sum(point[1] for point in incoming) / len(incoming)
+            for left, rail in incoming:
+                layout.rail(((left, rail), (x + 24, rail), (x + 24, y)))
+            if len(incoming) > 1:
+                layout.dot(x + 24, y, "merge")
+            x += 24
+            existing_end = placed.get(region.end)
+            placed[region.start] = (x, y)
+            span, fork = region.stretch, region.fork
+            stretch_width = max(174, layout.span(_urmnm_canvas_quote(span.cue), "lines") + 24)
+            end = x + (stretch_width if span.count or span.cue else 42)
+            if existing_end is not None:
+                # A shorter route can reach a fork already drawn on another lane.
+                right, rail = existing_end
+                layout.interval(span, x, end, y)
+                layout.rail(((end, y), (end + 15, y), (end + 15, rail), (right, rail)))
+                layout.dot(right, rail, "merge")
+            elif fork is None:
+                layout.interval(span, x, end, y)
+                if region.next is not None:
+                    _urmnm_canvas_link(layout, waiting, placed, region.next, (end, y))
+                elif plan.replay and _urmnm_route_is_replay_end(span.last):
+                    layout.label(u"End Replay", end + 12, y - 22, "context")
+                else:
+                    layout.rail(((end, y), (end + 54, y)), "unknown" if span.open_end else "ahead")
+                    if span.open_end:
+                        layout.dot(end + 54, y, "unknown")
+            else:
+                # Sibling regions keep their own rails even if they arrive at
+                # the same horizontal distance and both contain a tall fork.
+                half_height = sum(max(75 if fork.kind == "If" else 142,
+                                      _urmnm_canvas_arm_h(arm, fork.kind == "If") + 22)
+                                  for arm in fork.arms) / 2.0
+                low = max(_URMNM_WORLD_TOP + 30, y - half_height)
+                for left, right, top, bottom in rows:
+                    if left <= end + 42 and right >= x and top < low + 2 * half_height and bottom > low:
+                        low = bottom + 24
+                rail_y = max(y, low + half_height)
+                if rail_y != y:
+                    layout.rail(((x, y), (x, rail_y)))
+                layout.interval(span, x, end, rail_y)
+                for result in _urmnm_canvas_fork_steps(layout, fork, end, rail_y, key=len(rows) + 1):
+                    if isinstance(result, _URMSGDone):
+                        _fork_x, outgoing = result.result
+                    else:
+                        yield None
+                rows.append((x, max([point[0] for _start, point in outgoing] + [end + 390]), rail_y - half_height, rail_y + half_height))
+                placed[region.end] = (end, rail_y)
+                for start, point in outgoing:
+                    _urmnm_canvas_link(layout, waiting, placed, start, point)
+            yield None
+        # Unexpanded but known entries keep a local continuation rail.
+        layout.frontier = tuple(point for points in waiting.values() for point in points)
+        for points in waiting.values():
+            for x, y in points:
+                layout.rail(((x, y), (x + 110, y)))
+            yield None
 
     def _urmnm_canvas_layout_steps(plan, width, scale):
         layout = _URMNMCanvasLayout(width, scale)
-        if plan.fork is not None:
-            for _step in _urmnm_canvas_fork_steps(layout, plan):
+        y = _URMNM_MAIN_Y
+        offset = sum(max(180, layout.span(item.choice, "title") + 30) + 42
+                     for item in plan.past)
+        layout.origin = (offset, 0)
+        _urmnm_canvas_history(layout, plan.past, offset, y)
+        span, fork = plan.stretch, plan.fork
+        if fork is not None:
+            start = offset + max(33, layout.span(_urmnm_canvas_quote(span.cue), "lines") / 2.0 + 10)
+            fork_shift = max(0, start - offset - 122)
+            for result in _urmnm_canvas_fork_steps(layout, fork, offset + fork_shift, y, True, span.cue):
+                if isinstance(result, _URMSGDone):
+                    finish, exits = result.result
+                else:
+                    yield None
+            if plan.at_fork:
+                layout.interval(span, offset + 24, finish, y, taken=True)
+                layout.here = (finish, y)
+            else:
+                layout.rail(((offset + 24, y), (start, y)), "gap" if plan.gap else "taken")
+                _urmnm_canvas_main_interval(layout, span, start, finish, y)
+            for _step in _urmnm_canvas_regions(layout, plan, exits):
                 yield None
         else:
-            _urmnm_canvas_straight(layout, plan)
+            start = offset + max(92, layout.span(_urmnm_canvas_quote(span.cue), "lines") / 2.0 + 12)
+            finish = start + (568 if span.count and span.count >= 20 else 220)
+            layout.rail(((offset + 24, y), (start, y)), "gap" if plan.gap else "taken")
+            _urmnm_canvas_main_interval(layout, span, start, finish, y)
+            if plan.after_return is not None:
+                layout.label(u"Return", finish, y + 28, "note", .5)
+                for _step in _urmnm_canvas_regions(layout, plan, ((plan.after_return, (finish, y)),)):
+                    yield None
+            elif plan.replay and _urmnm_route_is_replay_end(span.last):
+                layout.label(u"End Replay", finish + 12, y - 22, "context")
+            elif span.open_end and span.last is not span.first:
+                layout.rail(((finish, y), (finish + 58, y)), "unknown")
+                layout.dot(finish + 58, y, "unknown")
         if plan.gap:
-            layout.label(u"No earlier history", 24, _URMNM_MAIN_Y - 21, "note")
+            layout.label(u"No earlier history", offset + 24, y - 21, "note")
         if plan.visit is not None and plan.visit > 1:
-            layout.label(u"Visit %d" % plan.visit, 93, _URMNM_MAIN_Y + 54, "visit", .5)
+            layout.label(u"Visit %d" % plan.visit, offset + 93, y + 54, "visit", .5)
         # Many world rails can land on the same pixels in the overview.
         # Keep the last paint of identical pixels and preserve crossing order.
         left, top = width - 141, config.screen_height / scale - 45
@@ -381,9 +449,42 @@ init 999 python:
         layout.overview_edges = tuple(sorted(projected.values()))
         yield _URMSGDone(layout)
 
+    def _urmnm_canvas_mask(key, width, height, color, paint):
+        cache = _urm_kept("story line masks", python_dict)
+        mask = cache.get(key)
+        if mask is None:
+            if len(cache) >= 256:
+                cache.clear()
+            # Rasterize only this small reusable shape in native code. Keep
+            # the RGB constant even at zero alpha so the edge stays clean.
+            samples = 4
+            ink = _urmk_rgba(color)[:3]
+            pixels = renpy.display.pgrender.surface((width * samples, height * samples), True)
+            pixels.fill(ink + (0,))
+            paint(pixels, ink, samples)
+            mask = renpy.display.scale.smoothscale(pixels, (width, height))
+            cache[key] = mask
+        return mask
+
+    def _urmnm_canvas_corners(color, radius):
+        cache = _urm_kept("story line corners", python_dict)
+        key = color, radius
+        corners = cache.get(key)
+        if corners is None:
+            if len(cache) >= 128:
+                cache.clear()
+            def paint(surface, ink, samples):
+                r = radius * samples
+                _urmnm_canvas_events.draw.circle(surface, ink + (255,), (r, r), r)
+            corner = _urmnm_canvas_mask(("corner", color, radius), radius, radius, color, paint)
+            flip = _urmnm_canvas_events.transform.flip
+            corners = cache[key] = (corner, flip(corner, True, False),
+                                     flip(corner, False, True), flip(corner, True, True))
+        return corners
+
     def _urmnm_canvas_rect(render, color, radius, x, y, w, h, scale):
-        # Draw the small opaque grounds directly. Creating a new kit PNG and
-        # scaling its Frame on a cold render takes a frame on older Ren'Py.
+        # Clip the patch to the viewport, keeping the cached curved pixels
+        # at their original positions. The straight spans need only fills.
         x, y = int(round(x)), int(round(y))
         width, height = max(1, int(round(w))), max(1, int(round(h)))
         frame_w, frame_h = render.get_size()
@@ -392,24 +493,82 @@ init 999 python:
         crop_h = min(frame_h, y + height) - top
         if crop_w <= 0 or crop_h <= 0:
             return
-        patch = renpy.Render(crop_w, crop_h)
-        pen = patch.canvas()
+        surface = renpy.display.pgrender.surface((crop_w, crop_h), True)
         x, y = x - left, y - top
-        right, bottom = x + width - 1, y + height - 1
-        r = min(max(1, int(round(radius * scale))), (width - 1) // 2, (height - 1) // 2)
+        r = min(max(1, int(round(radius * scale))), width // 2, height // 2)
+        ink = _urmk_rgba(color)
         if r:
-            inset = max(1, int(round(r * .29)))
-            pen.polygon(color, (
-                (x + r, y), (right - r, y), (right - inset, y + inset), (right, y + r),
-                (right, bottom - r), (right - inset, bottom - inset), (right - r, bottom),
-                (x + r, bottom), (x + inset, bottom - inset), (x, bottom - r),
-                (x, y + r), (x + inset, y + inset)))
+            right, bottom = x + width - r, y + height - r
+            bounds = surface.get_rect()
+            for span in ((x + r, y, width - 2 * r, height),
+                         (x, y + r, r, height - 2 * r), (right, y + r, r, height - 2 * r)):
+                surface.fill(ink, bounds.clip(span))
+            for corner, point in zip(_urmnm_canvas_corners(color, r),
+                                     ((x, y), (right, y), (x, bottom), (right, bottom))):
+                surface.blit(corner, point)
         else:
-            pen.rect(color, (x, y, width, height))
-        render.blit(patch, (left, top))
+            surface.fill(ink, (x, y, width, height))
+        renpy.display.render.mutated_surface(surface)
+        render.blit(surface, (left, top))
+
+    def _urmnm_canvas_disc(color, size, shape="circle", band=0):
+        def paint(surface, ink, samples):
+            draw = _urmnm_canvas_events.draw
+            r = size * samples // 2
+            if shape == "diamond":
+                draw.polygon(surface, ink + (255,), ((r, 0), (2 * r, r), (r, 2 * r), (0, r)))
+            else:
+                draw.circle(surface, ink + (255,), (r, r), r)
+                if band:
+                    draw.circle(surface, ink + (0,), (r, r), r - band * samples)
+        return _urmnm_canvas_mask((shape, color, size, band), size, size, color, paint)
+
+    def _urmnm_canvas_rail(surface, color, width, a, b):
+        left, right = sorted((int(round(a[0])), int(round(b[0]))))
+        top, bottom = sorted((int(round(a[1])), int(round(b[1]))))
+        pad = (width - 1) // 2
+        if top == bottom:
+            span = (left, top - pad, right - left + 1, width)
+        else:
+            span = (left - pad, top, width, bottom - top + 1)
+        surface.fill(_urmk_rgba(color), surface.get_rect().clip(span))
+        if width == 1:
+            return
+        cap = _urmnm_canvas_disc(color, width)
+        surface.blit(cap, (left - pad, top - pad))
+        if left != right or top != bottom:
+            surface.blit(cap, (right - pad, bottom - pad))
+
+    def _urmnm_canvas_stroke(surface, color, width, paths):
+        # Short diagonal symbols only. Combine their segments into a single
+        # mask so the rounded joins and crossings have one coverage value.
+        points = tuple(point for path in paths for point in path)
+        radius = width / 2.0
+        pad = int(_urmk_math.ceil(radius))
+        left = min(x for x, _y in points) - pad
+        top = min(y for _x, y in points) - pad
+        w = max(x for x, _y in points) - left + pad + 1
+        h = max(y for _x, y in points) - top + pad + 1
+        paths = tuple(tuple((x - left, y - top) for x, y in path) for path in paths)
+        def paint(mask, ink, samples):
+            draw = _urmnm_canvas_events.draw
+            r = width * samples // 2
+            for path in paths:
+                centers = tuple((x * samples + samples // 2, y * samples + samples // 2) for x, y in path)
+                for x0, y0 in centers:
+                    draw.circle(mask, ink + (255,), (x0, y0), r)
+                for (x0, y0), (x1, y1) in zip(centers, centers[1:]):
+                    dx, dy = x1 - x0, y1 - y0
+                    length = _urmk_math.hypot(dx, dy)
+                    if length:
+                        nx, ny = int(round(-dy * r / length)), int(round(dx * r / length))
+                        draw.polygon(mask, ink + (255,), ((x0 + nx, y0 + ny), (x1 + nx, y1 + ny),
+                                                         (x1 - nx, y1 - ny), (x0 - nx, y0 - ny)))
+        mask = _urmnm_canvas_mask(("stroke", color, width, paths), w, h, color, paint)
+        surface.blit(mask, (left, top))
 
     class _URMNMCanvas(renpy.Displayable):
-        def __init__(self, plan, plain, anchor):
+        def __init__(self, plan, plain, anchor, initial=None):
             super(_URMNMCanvas, self).__init__()
             self.plain = plain
             self.anchor = anchor
@@ -425,17 +584,20 @@ init 999 python:
             self.scale = min(config.screen_width / 800.0, config.screen_height / 600.0)
             self.view_w = config.screen_width / self.scale
             self.view_h = config.screen_height / self.scale
-            initial = _urmsg_drain(_urmnm_canvas_layout_steps(plan, self.view_w, self.scale))
+            if initial is None:
+                initial = _urmsg_drain(_urmnm_canvas_layout_steps(plan, self.view_w, self.scale))
             self.set_plan(plan, initial)
 
         def set_plan(self, plan, layout):
+            dx = layout.origin[0] - self.map.origin[0] if hasattr(self, "map") else layout.origin[0]
             self.plan, self.map = plan, layout
             self.refreshing = False
             if self.target_key is not None:
                 self.target = layout.anchors.get(self.target_key)
                 if self.target is None:
                     self.back()
-            self.move(*self.pose)
+            x, y, zoom = self.pose
+            self.move(x + dx, y, zoom)
 
         def limits(self, zoom):
             return (max(0, self.map.width - self.view_w / zoom),
@@ -445,6 +607,13 @@ init 999 python:
             xmax, ymax = self.limits(zoom)
             self.pose = (max(0, min(x, xmax)), max(0, min(y, ymax)), zoom)
             renpy.redraw(self, 0)
+            _urmnm_canvas_resume(self)
+
+        def near_frontier(self):
+            # Read another neighborhood after the player pans near the edge
+            # of data. Faraway branches occupy no worker slices while idle.
+            room = min(self.view_w, self.view_h) * self.scale / 2
+            return any(self.near(point, point, room) for point in self.map.frontier)
 
         def lookup(self, point):
             if self.saved is not None:
@@ -477,53 +646,43 @@ init 999 python:
                     and max(y, y2) >= -pad and min(y, y2) <=
                     (self.view_h - _URMNM_WORLD_TOP - _URMNM_WORLD_FOOT) * self.scale + pad)
 
-        def edge(self, canvas, a, b, kind, scale, origin, bounds):
+        def edge(self, surface, a, b, kind, scale, origin, bounds):
             left, top = origin
             w, h = bounds
             x0, y0 = a[0] * scale - left, a[1] * scale - top
             x1, y1 = b[0] * scale - left, b[1] * scale - top
-            if (max(x0, x1) < -3 or min(x0, x1) > w + 3 or
-                    max(y0, y1) < -3 or min(y0, y1) > h + 3):
-                return
             ink, thick = _URMNM_CANVAS_TRACKS[kind]
             width = max(1, int(round(thick * scale)))
+            if (max(x0, x1) < -width or min(x0, x1) > w + width or
+                    max(y0, y1) < -width or min(y0, y1) > h + width):
+                return
             if kind in ("gap", "taken"):
-                canvas.line(ink, (round(x0), round(y0)), (round(x1), round(y1)), width)
+                _urmnm_canvas_rail(surface, ink, width, (x0, y0), (x1, y1))
                 return
             horizontal = y0 == y1
             low, high = sorted((x0, x1) if horizontal else (y0, y1))
             step = max(3., 10 * scale)
             limit = w if horizontal else h
-            start = low + max(0, int((0 - low) / step)) * step
-            while start <= min(high, limit):
+            start = low + max(0, int((-width - low) / step)) * step
+            while start <= min(high, limit + width):
                 stop = min(start + 6 * scale, high)
                 if horizontal:
-                    canvas.line(ink, (round(start), round(y0)), (round(stop), round(y0)), width)
+                    a, b = (start, y0), (stop, y0)
                 else:
-                    canvas.line(ink, (round(x0), round(start)), (round(x0), round(stop)), width)
+                    a, b = (x0, start), (x0, stop)
+                _urmnm_canvas_rail(surface, ink, width, a, b)
                 start += step
 
-        def mark(self, canvas, kind, x, y, scale):
+        def mark(self, surface, kind, x, y, scale):
             x, y = int(round(x)), int(round(y))
-            px = lambda n: max(1, int(round(n * scale)))
-            if kind == "check":
-                r = px(8)
-                canvas.polygon("#774705", ((x, y - r), (x + r, y), (x, y + r), (x - r, y)))
-            elif kind == "here":
-                canvas.circle("#185499", (x, y), px(11))
-                canvas.circle("#EDF6FF", (x, y), px(9))
-                canvas.circle("#185499", (x, y), px(5))
-            elif kind == "unknown":
-                canvas.circle("#536168", (x, y), px(5))
-                canvas.circle("#EEF2EF", (x, y), px(3))
-            elif kind == "focus":
-                canvas.circle("#805412", (x, y), px(15), max(1, int(round(2*self.scale))))
-            elif kind == "entry":
-                canvas.circle("#006953", (x, y), px(5))
-            else:
-                canvas.circle("#486375", (x, y), px(4))
+            layers = _URMNM_CANVAS_MARKS.get(kind, _URMNM_CANVAS_MARKS["end"])
+            shape = "diamond" if kind == "check" else "circle"
+            band = max(1, int(round(2 * self.scale))) if kind == "focus" else 0
+            for color, radius in layers:
+                r = max(1, int(round(radius * scale)))
+                surface.blit(_urmnm_canvas_disc(color, 2 * r + 1, shape, band), (x - r, y - r))
 
-        def figure(self, render, canvas, values):
+        def figure(self, render, surface, values):
             kind, x, y = values[:3]
             scale = self.scale * self.pose[2]
             if kind == "card":
@@ -533,13 +692,15 @@ init 999 python:
                     return
                 x, y = self.world((x, y))
                 w, h = w * scale, h * scale
-                edge = (3 if muted else 1) * scale
-                _urmnm_canvas_rect(render, "#247657" if muted else "#96A8AA", 7, x, y, w, h, scale)
-                _urmnm_canvas_rect(render, "#EEF2EF", 6, x + edge, y + edge,
+                border = 3 if muted else 1
+                edge = max(1, int(round(border * scale)))
+                x, y, w, h = (int(round(value)) for value in (x, y, w, h))
+                _urmnm_canvas_rect(render, "#247657" if muted else "#96A8AA", 9, x, y, w, h, scale)
+                _urmnm_canvas_rect(render, "#EEF2EF", 9 - border, x + edge, y + edge,
                                     w - 2 * edge, h - 2 * edge, scale)
             elif self.near((x, y), (x, y), 18 * scale):
                 left, top = self.world((x, y))
-                self.mark(canvas, kind, left, top, scale)
+                self.mark(surface, kind, left, top, scale)
 
         def word(self, render, words, x, y, role, scale, st, at, pointed=False):
             word, w, h, baseline = _urmnm_canvas_font(words, role, scale, pointed)
@@ -558,7 +719,7 @@ init 999 python:
                         (int(round(x + pad)), int(round(y - baseline))))
             return w + pad * 2
 
-        def legend(self, root, canvas, st, at):
+        def legend(self, root, surface, st, at):
             scale = self.scale
             ox, y = 10, self.view_h - 56
             roles = self.map.roles
@@ -603,12 +764,15 @@ init 999 python:
                     width = max(1, int(round(thick * scale)))
                     for start in ((0,) if mark == "taken" else (0, 10)):
                         end = start + (15 if mark == "taken" else 6)
-                        canvas.line(col, (round(x + start*scale), line_y),
-                                    (round(x + end*scale), line_y), width)
+                        _urmnm_canvas_rail(surface, col, width, (x + start*scale, line_y),
+                                           (x + end*scale, line_y))
                     if mark == "taken":
-                        canvas.circle(col, (int(round(x + 8*scale)), line_y), max(1, int(round(3*scale))))
+                        radius = max(1, int(round(3 * scale)))
+                        center = int(round(x + 8 * scale))
+                        surface.blit(_urmnm_canvas_disc(col, 2 * radius + 1),
+                                     (center - radius, line_y - radius))
                 elif mark in ("here", "check", "unknown"):
-                    self.mark(canvas, mark, x + (8 if mark == "here" else 6)*scale, line_y,
+                    self.mark(surface, mark, x + (8 if mark == "here" else 6)*scale, line_y,
                               scale * (.96 if mark == "here" else .65 if mark == "check" else 1.))
                 elif mark == "card":
                     _urmnm_canvas_rect(root, "#96A8AA", 2, x, line_y - 6*scale, 13*scale, 12*scale, scale)
@@ -642,19 +806,19 @@ init 999 python:
             scale = self.scale
             width, height = config.screen_width, config.screen_height
             root = renpy.Render(width, height)
-            ground = Solid("#AEB7B9" if self.plain else "#E2EAE9D3")
+            ground = Solid(urmk_colour("surface-2" if self.plain else "glass"))
             root.blit(renpy.render(ground, width, height, st, at), (0, 0))
             wx = int(round(_URMNM_WORLD_TOP*scale))
             world_h = height - wx - int(round(_URMNM_WORLD_FOOT*scale))
             world = renpy.Render(width, world_h)
-            canvas = world.canvas()
+            surface = world.canvas().get_surface()
             x, y, zoom = self.pose
             zoom_scale = scale * zoom
             origin = x * zoom_scale, y * zoom_scale + _URMNM_WORLD_TOP * scale
             for a, b, kind in self.map.edges:
-                self.edge(canvas, a, b, kind, zoom_scale, origin, (width, world_h))
+                self.edge(surface, a, b, kind, zoom_scale, origin, (width, world_h))
             for shape in self.map.figures:
-                self.figure(world, canvas, shape)
+                self.figure(world, surface, shape)
             hits = python_list()
             for words, x, y, w, role, action in self.map.labels:
                 if self.refreshing and role in (
@@ -664,15 +828,14 @@ init 999 python:
                     continue
                 px, py = self.world((x, y))
                 if role == "arrow":
-                    arrow_w = max(3, int(round(13*zoom_scale)))
                     rise = max(1, int(round(3*zoom_scale)))
-                    arrow = renpy.Render(arrow_w, rise * 2 + 1)
-                    pen = arrow.canvas()
-                    right = arrow_w - 1
+                    left = int(round(px))
+                    right = left + max(2, int(round(13*zoom_scale)) - 1)
+                    y = int(round(py - 4*zoom_scale))
                     color = _URMNM_CANVAS_TEXT[role][0]
-                    pen.line(color, (0, rise), (right, rise))
-                    pen.lines(color, False, ((right-rise, 0), (right, rise), (right-rise, rise*2)))
-                    world.blit(arrow, (int(round(px)), int(round(py - 4*zoom_scale)) - rise))
+                    _urmnm_canvas_stroke(surface, color, max(1, int(round(zoom_scale))),
+                        (((left, y), (right, y)),
+                         ((right - rise, y - rise), (right, y), (right - rise, y + rise))))
                     continue
                 word_w = self.word(world, words, px, py, role, zoom_scale, st, at,
                                    action is not None and action == self.pointed)
@@ -680,16 +843,18 @@ init 999 python:
                     hits.append((action, px, max(wx, py - 18*zoom_scale + wx),
                                  word_w, min(25*zoom_scale, world_h - py + 18*zoom_scale)))
             if self.map.here:
-                self.figure(world, canvas, ("here",) + self.map.here)
+                self.figure(world, surface, ("here",) + self.map.here)
             if self.target:
-                self.figure(world, canvas, ("focus",) + self.target)
+                self.figure(world, surface, ("focus",) + self.target)
             root.blit(world.subsurface((0, 0, width, world_h)), (0, wx))
 
             overlay = renpy.Render(width, height)
             chrome = overlay.canvas()
-            chrome.lines("#006953", False, tuple((round(x*scale), round(y*scale))
-                                                 for x, y in ((15,24), (19,20), (23,22), (30,15))),
-                         max(1, int(round(2*scale))))
+            surface = chrome.get_surface()
+            line_width = max(1, int(round(2 * scale)))
+            story_icon = tuple((int(round(x * scale)), int(round(y * scale)))
+                               for x, y in ((15, 24), (19, 20), (23, 22), (30, 15)))
+            _urmnm_canvas_stroke(surface, "#006953", line_width, (story_icon,))
             self.word(root, URMK_STORY_WORDS, 38*scale, 28*scale, "header", scale, st, at)
             context = u"Replay" if self.plan.replay else u"Main play"
             if self.plan.note:
@@ -700,24 +865,24 @@ init 999 python:
                 left = self.view_w - 295
                 words = u"\u2039  Back to map"
                 label_width = max(121, self.map.span(words, "context") + 18)
-                _urmnm_canvas_rect(root, "#566E7E", 2, left*scale, 12*scale,
+                _urmnm_canvas_rect(root, "#566E7E", 7, left*scale, 12*scale,
                                     label_width*scale, 31*scale, scale)
-                _urmnm_canvas_rect(root, "#F6F6EF", 2, (left+1)*scale, 13*scale,
+                _urmnm_canvas_rect(root, "#F6F6EF", 6, (left+1)*scale, 13*scale,
                                     (label_width-2)*scale, 29*scale, scale)
                 self.word(root, words, (left+9)*scale, 33*scale, "context", scale, st, at,
                           self.pointed == ("back", None))
                 hits.append((("back", None), left*scale, 12*scale, label_width*scale, 31*scale))
             left = self.view_w - 37
-            _urmnm_canvas_rect(root, "#E9F0F1", 5, left*scale, 8*scale, 26*scale, 24*scale, scale)
+            _urmnm_canvas_rect(root, "#E9F0F1", 6, left*scale, 8*scale, 26*scale, 24*scale, scale)
             _urmnm_canvas_rect(root, "#D5DFE1", 5, (left+1)*scale, 9*scale, 24*scale, 22*scale, scale)
             radius = 5 * scale
             x, y = (left + 13)*scale, 20*scale
             color = "#095B8B" if self.pointed == ("close", None) else "#152F3A"
-            for side in (-1, 1):
-                chrome.line(color, (round(x-radius), round(y-side*radius)),
-                            (round(x+radius), round(y+side*radius)), max(1, int(round(2*scale))))
+            x0, x1 = int(round(x - radius)), int(round(x + radius))
+            y0, y1 = int(round(y - radius)), int(round(y + radius))
+            _urmnm_canvas_stroke(surface, color, line_width, (((x0, y0), (x1, y1)), ((x0, y1), (x1, y0))))
             hits.append((("close", None), left*scale, 8*scale, 26*scale, 24*scale))
-            self.legend(root, chrome, st, at)
+            self.legend(root, surface, st, at)
             self.overview(root, chrome)
             root.blit(overlay, (0, 0))
             self.hits = tuple(hits)
@@ -809,6 +974,10 @@ init 999 python:
     def _urmnm_canvas_state():
         return _urm_kept("story line canvas", python_dict)
 
+    def _urmnm_canvas_key(anchor, stamp, hidden):
+        return (anchor, stamp, hidden, config.screen_width, config.screen_height,
+                urmk_look.text, renpy.game.preferences.language)
+
     def _urmnm_canvas_active():
         view = _urmnm_canvas_state().get("view")
         if view is not None:
@@ -832,13 +1001,13 @@ init 999 python:
         for result in _urmnm_route_plan_steps(current, caller, receipts, hidden, replay):
             if isinstance(result, _URMSGDone):
                 plan = result.result
+                for paint in _urmnm_canvas_layout_steps(plan, width, scale):
+                    if isinstance(paint, _URMSGDone):
+                        yield _URMSGDone((plan, paint.result))
+                    else:
+                        yield None
             else:
                 yield None
-        for result in _urmnm_canvas_layout_steps(plan, width, scale):
-            if isinstance(result, _URMSGDone):
-                yield _URMWorkDone((plan, result.result))
-                return
-            yield None
 
     def _urmnm_canvas_release():
         pending = _urmnm_canvas_state().pop("pending", None)
@@ -847,51 +1016,60 @@ init 999 python:
             pending.clear()
 
     def _urmnm_canvas_slice(pending):
-        steps = pending["steps"]
         stop = _urmnm_canvas_clock() + .004
-        for result in steps:
-            if isinstance(result, _URMWorkDone):
-                pending["result"] = result.result
-                del result
-                yield _URMWorkDone()
-                return
+        for result in pending["steps"]:
+            if isinstance(result, _URMSGDone):
+                view = _urmnm_canvas_active()
+                if view is not None and pending["stamp"] == view.stamp == _urm_store_stamp():
+                    view.set_plan(*result.result)
+                    if view.plan.more and view.map.frontier and not view.near_frontier():
+                        pending["paused"] = True
+                        yield _URMWorkDone()
+                        return
             if _urmnm_canvas_clock() >= stop:
-                # Leave time for the engine to draw the next interaction.
                 yield _URM_WORK_WAIT
                 stop = _urmnm_canvas_clock() + .004
             else:
                 yield None
+        yield _URMWorkDone()
 
     def _urmnm_canvas_done(pending):
-        if pending is not _urmnm_canvas_state().get("pending"):
-            return
-        result = pending.get("result")
-        stamp = pending["stamp"]
-        _urmnm_canvas_release()
-        view = _urmnm_canvas_active()
-        if (result is not None and view is not None
-                and stamp == view.stamp and stamp == _urm_store_stamp()):
-            view.set_plan(*result)
+        if pending is _urmnm_canvas_state().get("pending") and not pending.get("paused"):
+            view = _urmnm_canvas_active()
+            if view is not None and not view.refreshing and pending["stamp"] == view.stamp == _urm_store_stamp():
+                _urmnm_canvas_state()["warm"] = (pending["key"], view.plan, view.map)
+            _urmnm_canvas_release()
+
+    def _urmnm_canvas_continue(pending):
+        pending["paused"] = False
+        _urm_work_slices("story line", lambda: _urmnm_canvas_slice(pending),
+                         lambda _unused: _urmnm_canvas_done(pending), True)
+
+    def _urmnm_canvas_resume(view):
+        pending = _urmnm_canvas_state().get("pending")
+        if pending and pending.get("paused") and pending["stamp"] == view.stamp and view.near_frontier():
+            _urmnm_canvas_continue(pending)
 
     def _urmnm_canvas_read(view, current, caller, receipts, hidden, replay, stamp):
         _urm_work_cancel("story line")
         _urmnm_canvas_release()
         view.stamp = stamp
+        key = _urmnm_canvas_key(view.anchor, stamp, hidden)
         view.refreshing = True
         steps = _urmnm_canvas_job(view.view_w, view.scale, current, caller, receipts, hidden, replay)
         stop = _urmnm_canvas_clock() + .0035
         for result in steps:
-            if isinstance(result, _URMWorkDone):
+            if isinstance(result, _URMSGDone):
                 view.set_plan(*result.result)
-                steps.close()
-                return
             if _urmnm_canvas_clock() >= stop:
                 break
+        else:
+            _urmnm_canvas_state()["warm"] = (key, view.plan, view.map)
+            return
         renpy.redraw(view, 0)
-        pending = python_dict(steps=steps, stamp=stamp)
+        pending = python_dict(steps=steps, stamp=stamp, key=key)
         _urmnm_canvas_state()["pending"] = pending
-        _urm_work_slices("story line", lambda: _urmnm_canvas_slice(pending),
-                         lambda _unused: _urmnm_canvas_done(pending), True)
+        _urmnm_canvas_continue(pending)
 
     def _urmnm_canvas_open():
         current, caller, receipts = _urmnm_route_live()
@@ -902,13 +1080,20 @@ init 999 python:
         hidden = tuple(_urmn_hidden(current)) if type(current).__name__ == "Menu" else ()
         plain = not bool(context.scene_lists.layers.get("master"))
         cue = _urmnm_route_cue(_urmnm_route_local(current))
-        stretch = _URMNMRouteStretch(None, cue, None, current, current)
+        stretch = _URMNMRouteStretch(None, cue, None, current, current, False)
         anchor = _urmnm_route_owner(), current.name, caller
-        view = _URMNMCanvas(_URMNMRoutePlan(stretch, None, None, None, False, replay, None,
-                                           not receipts, None, _urmnm_route_context_note(current, caller)),
+        stamp = _urm_store_stamp()
+        warm = _urmnm_canvas_state().get("warm")
+        if warm is not None and warm[0] == _urmnm_canvas_key(anchor, stamp, hidden):
+            view = _URMNMCanvas(warm[1], plain, anchor, warm[2])
+            view.stamp = stamp
+            _urmnm_canvas_state()["view"] = view
+            return True
+        view = _URMNMCanvas(_URMNMRoutePlan(stretch, None, False, replay, None,
+                                           not receipts, _urmnm_route_context_note(current, caller), (), (), False, None),
                             plain, anchor)
         _urmnm_canvas_state()["view"] = view
-        _urmnm_canvas_read(view, current, caller, receipts, hidden, replay, _urm_store_stamp())
+        _urmnm_canvas_read(view, current, caller, receipts, hidden, replay, stamp)
         return True
 
     def _urmnm_canvas_close():

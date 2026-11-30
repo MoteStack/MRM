@@ -145,6 +145,11 @@ label mute_probe_choices:
             "Stayed."
         "Go":
             "Went."
+    return
+
+label mute_probe_no_notice:
+    "The street is quiet."
+    return
 
 label mute_probe_round4:
     menu:
@@ -172,7 +177,7 @@ SCRIPT += (
 
 PROBE_CODE = r'''
 init 1999 python:
-    def _mup_draw(name, picture=None, args=(), point=False, state=None):
+    def _mup_draw(name, picture=None, args=(), point=False, state=None, click=None):
         screens = renpy.display.screen
         screens.updated_screens.clear()
         root = renpy.display.layout.Fixed()
@@ -183,13 +188,16 @@ init 1999 python:
             sd.scope.update(state)
         focus = renpy.display.focus
         if point:
-            focus.tooltip = "Mute this notification"
+            focus.tooltip = "Mute this notification" if point is True else point
             if hasattr(focus, "screen_of_focused_names"):
                 focus.screen_of_focused_names = (name,)
             else:
                 focus.screen_of_focused = sd
         sd.update()
         sd.visit_all(lambda d: d.per_interact())
+        if click is not None:
+            say = renpy.display.behavior.SayBehavior()
+            root.add(say)
         root.add(sd)
         rv = renpy.display.render.render_screen(root, config.screen_width, config.screen_height)
         words, buttons = [], []
@@ -206,6 +214,19 @@ init 1999 python:
                     walk(child[0], x + child[1], y + child[2])
 
         walk(rv, 0, 0)
+        if click is not None:
+            import pygame_sdl2 as pygame
+            focus.before_interact([root])
+            focus.take_focuses()
+            x, y = click
+            for event_type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP):
+                ev = pygame.event.Event(event_type, button=1, pos=(x, y), mod=0)
+                focus.mouse_handler(ev, x, y)
+                try:
+                    result = root.event(ev, x, y, 0)
+                except renpy.display.core.IgnoreEvent:
+                    result = "consumed"
+            return result
         if picture:
             import pygame_sdl2 as pygame
             surf = pygame.Surface((config.screen_width, config.screen_height), pygame.SRCALPHA)
@@ -252,6 +273,16 @@ init 1999 python:
             renpy.style.rebuild()
             renpy.display.screen.prepare_screens()
             words, _buttons = _mup_draw("urm_corner", pic("round4_narrow"))
+            card = urm_corner_view()[0]
+            _picture, (left, _top, right, _bottom) = _urmn_shell()
+            check("Choices including its shell fits one quarter of the native viewport",
+                  card[1] + left + right <= 200, repr((card[1], left, right)))
+            title = [part[-1] for part in card[8] if part[0] == "word" and part[8]
+                     and part[8][:2] == ("row", 0)]
+            drawn_title = [(word, y) for word, _x, y, _w, _h in words if word in title]
+            check("a long choice renders on more than one line",
+                  " ".join(title) == "Cross the bridge after checking the rail and the walkway"
+                  and len(set(y for _word, y in drawn_title)) > 1, repr(drawn_title))
             check("narrow corner keeps its visible words and the footer in view",
                   any(part == "Inactive" for part, _x, _y, _w, _h in words) and
                   all(0 <= x <= 800 - w and 0 <= y <= 600 - h for _part, x, y, w, h in words))
@@ -397,6 +428,120 @@ init 1999 python:
                 del store.random
             del store.readability_route, store.readability_ready, store.readability_extra
             del store.readability_points, store.readability_total, store.readability_power
+
+    def _mup_minimize(at, check, pic):
+        def draw(name=None, point=False):
+            return _mup_draw("urm_corner", pic(name) if name else None, point=point)
+
+        def center(box):
+            x, y, w, h = box
+            return (x + w // 2, y + h // 2)
+
+        def close_boxes(words):
+            return [(x, y, w, h) for word, x, y, w, h in words if word == u"\u00d7"]
+
+        def click(point):
+            return _mup_draw("urm_corner", click=point)
+
+        def controls(buttons):
+            return [(x, y, w, h) for button, x, y, w, h in buttons
+                    if button._get_tooltip() == "Expand notifications"]
+
+        old_closed, old_moved = _urmm_st.closed, _urmm_st.moved
+        old_size = config.screen_width, config.screen_height
+        old_mode = getattr(_URMMemory, "corner_minimized", False)
+        old_gate, old_skip = store._urm_gate_ahead, config.skipping
+        preferences = renpy.game.preferences
+        old_click = preferences.desktop_rollback_side, preferences.mobile_rollback_side, preferences.afm_enable
+        try:
+            config.screen_width, config.screen_height = 800, 600
+            preferences.desktop_rollback_side = preferences.mobile_rollback_side = "disable"
+            preferences.afm_enable = False
+            config.skipping = None
+            _urm_setting_set("showChoicesNotification", True)
+            _urmm_st.closed, _urmm_st.moved = python_dict(), None
+            at("choices")
+            expanded_words, _buttons = draw("minimize_choices_open")
+            choices_x = close_boxes(expanded_words)
+            check("Choices draws an X before minimizing", len(choices_x) == 1)
+            if len(choices_x) != 1:
+                return
+            old_x = choices_x[0]
+            check("the native X click is consumed", click(center(old_x)) == "consumed")
+            words, buttons = draw("minimize_choices")
+            small = controls(buttons)
+            check("Choices X leaves a single 20 by 20 restore control in place",
+                  len(small) == len(buttons) == 1 and len(words) == 0 and
+                  small[0][2:] == (20, 20) and center(small[0]) == center(old_x),
+                  repr((old_x, small, [w[0] for w in words])))
+            if small:
+                x, y, w, h = small[0]
+                outside = click((x - 1, y + h // 2))
+                check("one pixel outside the restore button reaches native dialogue", outside is True, repr(outside))
+                click(center(small[0]))
+                words, _buttons = draw()
+                check("restoring Choices preserves the visible rows and counts", words == expanded_words)
+                click(center(old_x))
+            at("mixed")
+            words, buttons = draw()
+            check("a muted check has no restore button", not words and not buttons)
+            at("no_notice")
+            words, buttons = draw("minimize_between")
+            check("the minimized control disappears between notifications", not words and not buttons)
+            at("elif")
+            words, buttons = draw("minimize_check")
+            small = controls(buttons)
+            check("a later Check ahead is still minimized", len(small) == len(buttons) == 1 and not words,
+                  repr([word for word, x, y, w, h in words]))
+            config.skipping = "fast"
+            _urmm_stop_at_check()
+            check("minimizing leaves Check ahead eligible to hold Skip", config.skipping is None)
+            config.skipping = old_skip
+            if small:
+                words, _buttons = draw("minimize_check_hover", point="Expand notifications")
+                check("the hovered restore control explains its action",
+                      any(row[0] == "Expand notifications" for row in words))
+                check("the native restore click is consumed", click(center(small[0])) == "consumed")
+                words, _buttons = draw("minimize_check_open")
+                check("restore shows the current Check ahead in place",
+                      any(row[0] == "Check ahead" for row in words) and
+                      not any(row[0] == "Choices" for row in words) and
+                      len(close_boxes(words)) == 1 and center(close_boxes(words)[0]) == center(small[0]))
+
+                gate = _urm_gate_ahead()
+                at("choices")
+                store._urm_gate_ahead = lambda: gate
+                key = urm_corner_key(("choices", "paths"))
+                _urmm_st.moved = (key, 0.0, 0.8, 395, 490, 1)
+                words, _buttons = draw("minimize_moved_stack_open")
+                cards = urm_corner_view()
+                _picture, (left, _top, right, _bottom) = _urmn_shell()
+                check("Choices and Check ahead both respect the quarter-width shell",
+                      len(cards) == 2 and all(card[1] + left + right <= 200 for card in cards))
+                removed = ("Unmet", "Met", "Jump", "Variable", "Replay link")
+                check("the notification key omits redundant action and result entries",
+                      all(part[-1] not in removed for card in cards for part in card[9] if part[0] == "word")
+                      and any(word in ("Met", "Unmet") for word, _x, _y, _w, _h in words),
+                      repr([part[-1] for card in cards for part in card[9] if part[0] == "word"]))
+                both = close_boxes(words)
+                check("both notifications have an X in the moved stack", len(both) == 2 and both[1][1] > both[0][1])
+                if len(both) == 2:
+                    click(center(both[1]))
+                    _, buttons = draw("minimize_moved_stack")
+                    small = controls(buttons)
+                    check("minimizing the lower moved card leaves one control at its X",
+                          len(small) == len(buttons) == 1 and center(small[0]) == center(both[1]))
+                    if small:
+                        click(center(small[0]))
+                        restored, _buttons = draw()
+                        check("restoring the moved stack preserves both cards and positions", restored == words)
+        finally:
+            store._urm_gate_ahead = old_gate
+            preferences.desktop_rollback_side, preferences.mobile_rollback_side, preferences.afm_enable = old_click
+            _URMMemory.corner_minimized = old_mode
+            _urmm_st.closed, _urmm_st.moved = old_closed, old_moved
+            config.screen_width, config.screen_height = old_size
+            config.skipping = None
 
     def _mup_probe(lines, check, pic):
         import pickle
@@ -569,9 +714,9 @@ init 1999 python:
             words, buttons = _mup_draw("urm_corner", pic("path"))
             ask, bell = action(buttons, urm_corner_mute_ask)
             _story, story = action(buttons, urm_corner_story)
-            _close, close = action(buttons, urm_note_close, ("paths",))
-            check("the corner header places the bell just before Story line and close",
-                  bool(bell and story and close and bell[0] < story[0] < close[0]))
+            _minimize, minimize = action(buttons, _urmn_set_minimized, ("paths",))
+            check("the corner header places the bell just before Story line and minimize",
+                  bool(bell and story and minimize and bell[0] < story[0] < minimize[0]))
             if ask is None:
                 return
             original_key = ask.args[0]
@@ -643,6 +788,7 @@ init 1999 python:
             at("choices")
             _words, buttons = _mup_draw("urm_corner")
             check("Choices has no mute action", action(buttons, urm_corner_mute_ask)[0] is None)
+            _mup_minimize(at, check, pic)
             _mup_round4(check, pic)
             _mup_condition_meaning(check, pic)
             config.skipping = None

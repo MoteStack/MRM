@@ -1236,6 +1236,14 @@
         key = _urmm_note_key(kind)
         return bool(key) and closed[kind] == key
 
+    def urm_corner_minimized():
+        return getattr(_URMMemory, "corner_minimized", None)
+
+    def _urmn_set_minimized(kind=None):
+        # Keep this display preference for the running game, across cards
+        # and save/rollback, independently of the story and of mutes.
+        _URMMemory.corner_minimized = kind
+
     # ---- the corner card (the user's pick 1a, 2026-11-22: "Corner card")
     #
     # Our own Path and Choices pop-ups (road step A4), drawn by
@@ -2585,10 +2593,9 @@
         "chevron": ("#475963", None, 16, True),
     }
     _URMN_LEGEND = (
-        ("variable", u"Variable"), ("current", u"Current"), ("gain", u"+ Gain"),
+        ("current", u"Current"), ("gain", u"+ Gain"),
         ("loss", u"\u2212 Loss"), ("set", u"\u2192 Set"), ("rule", u"IF Rule"),
-        ("met", u"Met"), ("unmet", u"Unmet"), ("next", u"Next branch"),
-        ("jump", u"Jump"), ("replay", u"Replay link"),
+        ("next", u"Next branch"),
         ("inactive", u"Inactive"), ("lines", u"Lines"), ("empty", u"\u2014 Unverified"),
     )
     _URMN_DIVIDER = "#a9b8be"
@@ -2629,39 +2636,44 @@
             text = cache[key] = (int(round(w)), int(round(h)), int(round(baseline)), word)
         return text
 
-    def _urmn_shell():
+    def _urmn_shell(corner=13):
         cache = _urm_kept("corner_paint", python_dict)
-        radius = max(1, _urmn_px(9))
+        radius = max(1, _urmn_px(corner))
         side = 2 * radius + 4
-        key = (side, _urmn_px(1), _urmn_px(3))
+        down, right = _urmn_px(3), _urmn_px(1)
+        sigma = max(0.5, _urmn_scale() * 3)
+        key = radius, right, down, sigma
         if key in cache:
             return cache[key]
 
-        down, right = _urmn_px(3), _urmn_px(1)
-        sigma = max(0.5, _urmn_scale() * 3)
         reach = int(round(sigma * 3))
         inset = (reach, max(0, reach - down), reach + right, reach + down)
         x, y, extra_right, extra_bottom = inset
         w, h = x + side + extra_right, y + side + extra_bottom
         bounds = x, y, x + side, y + side
         one = max(1, _urmn_px(1))
+        shade, fill, rim = (_urmk_rgba(token) for token in ("scrim", "glass", "glass-rim"))
 
         def pixel(i, j):
             at_x, at_y = i + .5, j + .5
             distance = _urmk_distance(at_x, at_y, bounds, radius)
             cover = _urmk_cover(distance)
             edge = cover - _urmk_cover(distance + one)
+            # Catch more light on the upper edge. Leave the flat frost
+            # and the shadow's footprint at their established strengths.
+            upper = cover - _urmk_cover(_urmk_distance(at_x, at_y - one, bounds, radius))
+            rim_cover = .6 * edge + .4 * max(0., min(edge, upper))
             shadow_at = _urmk_distance(at_x - right, at_y - down, bounds, radius)
             shadow = .5 * _urmk_math.erfc(shadow_at / (sigma * _urmk_math.sqrt(2.0)))
-            r, g, b, a = _urmk_lay((10, 22, 32, 115), shadow, 0., 0., 0., 0.)
-            r, g, b, a = _urmk_lay((234, 238, 239, 239), cover, r, g, b, a)
-            r, g, b, a = _urmk_lay((250, 253, 253, 255), edge, r, g, b, a)
+            r, g, b, a = _urmk_lay(shade, shadow * (1.0 - cover), 0., 0., 0., 0.)
+            r, g, b, a = _urmk_lay(fill, cover, r, g, b, a)
+            r, g, b, a = _urmk_lay(rim, rim_cover, r, g, b, a)
             if a <= 0.:
                 return 0, 0, 0, 0
             return tuple(int(round(channel * 255 / a)) for channel in (r, g, b)) + (int(round(a * 255)),)
 
         png = _urmk_png(w, h, pixel, True)
-        picture = Frame(im.Data(png, "mrm_corner_%s_%s_%s.png" % key),
+        picture = Frame(im.Data(png, "mrm_corner_%s_%s_%s_%s.png" % key),
                         x + radius, y + radius, extra_right + radius, extra_bottom + radius)
         cache[key] = picture, inset
         return cache[key]
@@ -2688,9 +2700,7 @@
 
     def _urmn_roles(rows):
         used = python_set()
-        for _heading, count, status, green, records, _take, _pos in rows:
-            if status:
-                used.add(status)
+        for _heading, count, _status, green, records, _take, _pos in rows:
             if green:
                 used.add("next")
             count_role, count_words = _urmn_count_words(count)
@@ -2720,7 +2730,7 @@
             prev = token[0]
         return w
 
-    def _urmn_word_wrap(words, role, room):
+    def _urmn_word_wrap(words, role, room, following_room=None):
         """Measured wrapping, keeping every character of an overwide word."""
         lines = python_list()
         line = u""
@@ -2731,6 +2741,7 @@
                 continue
             if line:
                 lines.append(line)
+                room = following_room or room
             while len(word) > 1 and _urmn_text(word, role)[0] > room:
                 lo, hi = 1, len(word)
                 while lo + 1 < hi:
@@ -2741,6 +2752,7 @@
                         hi = middle
                 lines.append(word[:lo])
                 word = word[lo:]
+                room = following_room or room
             line = word
         if line:
             lines.append(line)
@@ -2766,14 +2778,20 @@
             self.parts = self.footer
             self.draw_legend(_urmn_roles(rows))
             self.full_h = self.height
-            self.header_h = _urmn_px(35)
             max_h = config.screen_height - _urmn_top() - _urmn_px(12)
-            self.viewport_h = max(_urmn_px(50), min(self.body_h - self.header_h,
-                max_h - self.header_h - (self.full_h - self.body_h)))
+            self.fit_height(max_h)
+
+        def fit_height(self, max_h):
+            room = max_h - self.header_h - (self.full_h - self.body_h)
+            self.viewport_h = min(self.body_h - self.header_h, max(1, room))
             self.height = self.full_h - max(0, self.body_h - self.header_h - self.viewport_h)
 
         def measure_width(self, rows):
+            _glass, (left, _top, right, _bottom) = _urmn_shell()
+            cap = max(1, config.screen_width // 4 - left - right)
             width = _urmn_px(395 if self.kind == "paths" else 320)
+            if width >= cap:
+                return cap
             for title, count, _status, _green, records, _take, _pos in rows:
                 count_role, count_text = _urmn_count_words(count)
                 width = max(width, _urmn_text(title, "heading")[0] +
@@ -2786,10 +2804,8 @@
             span = sum(_urmn_text(label, role, legend=True)[0] + _urmn_px(14)
                        for role, label in legend)
             if span > _urmn_px(280):
-                # Keep clear glass to both sides of the linked destination key.
-                margin = 48 if any(role == "replay" for role, _label in legend) else 20
-                width = max(width, span + _urmn_px(margin))
-            return min(width, config.screen_width - 2 * self.pad)
+                width = max(width, span + _urmn_px(20))
+            return min(width, cap)
 
         def box(self, x, y, w, h, fill, radius=0):
             self.parts.append(("box", x, y, w, h, fill, radius))
@@ -2811,22 +2827,30 @@
 
         def draw_header(self, mute_key):
             ypos = _urmn_px(23)
-            self.word(self.pad, ypos, "header", u"Choices" if self.kind == "choices" else u"Check ahead")
+            title = u"Choices" if self.kind == "choices" else u"Check ahead"
+            title_end = self.pad + self.word(self.pad, ypos, "header", title)
             tools = [(u"Code", ("code", self.kind)),
-                     (u"Story", ("story",)), (u"\u00d7", ("close", self.kind))]
+                     (u"Story", ("story",)), (u"\u00d7", ("minimize", self.kind))]
             if mute_key:
                 tools.insert(0, (u"Mute", ("mute", mute_key)))
             x = self.right
             space = _urmn_text(u"   ", "tool")[0]
+            total = sum(_urmn_text(words, "tool")[0] + space for words, _action in tools)
+            # Keep minimize on the heading line and wrap the other actions together.
+            overflow = x - total < title_end
+            self.header_h = _urmn_px(56 if overflow else 35)
             for words, action in reversed(tools):
                 w = _urmn_text(words, "tool")[0]
                 x -= w
                 self.word(x, ypos, "tool", words, action=action)
                 x -= space
-            self.rule(_urmn_px(34))
+                if overflow and action[0] == "minimize":
+                    x = self.right
+                    ypos += _urmn_px(21)
+            self.rule(self.header_h - _urmn_px(1))
 
         def draw_rows(self, rows):
-            y = _urmn_px(61 if self.kind == "paths" else 60)
+            y = self.header_h + _urmn_px(26 if self.kind == "paths" else 25)
             after_guard = False
             has_guards = False
             for title, count, status, green, records, take, pos in rows:
@@ -2836,45 +2860,69 @@
                 anchor = self.right - _urmn_px(18 if path else 1)
                 count_role, count_words = _urmn_count_words(count)
                 count_w = _urmn_text(count_words, count_role)[0]
-                if green:
-                    self.box(self.pad - _urmn_px(2), y - _urmn_px(19),
-                             self.right - self.pad + _urmn_px(4), _urmn_px(28), _URMN_STYLE["next"][1], 4)
-                if count_role == "lines":
-                    self.box(anchor - count_w - _urmn_px(9), y - _urmn_px(13),
-                             count_w + _urmn_px(9), _urmn_px(18), _URMN_STYLE["lines"][1], 3)
-                    self.word(anchor - count_w - _urmn_px(4), y, count_role, count_words)
-                else:
-                    self.word(anchor - count_w, y, count_role, count_words)
+                card_start = len(self.parts)
                 take_edge = anchor - count_w - _urmn_px(13)
                 action_word = u"Take queued" if queued else u"Take"
                 action_width = _urmn_text(action_word, "tool")[0] if take else 0
-                focus_end = take_edge - action_width if take else None
                 action = ("inspect" if path else "row", pos)
-                status_room = _urmn_px(64 if status else 14)
-                if take:
-                    status_room += action_width
-                wrap = _urmn_word_wrap(title, "heading", max(_urmn_px(35), anchor - count_w - left - status_room))
+                line_end = anchor - count_w - _urmn_px(14)
+                inline_take = take and take_edge - action_width - left >= _urmn_px(50)
+                if inline_take:
+                    line_end = take_edge - action_width
+                wrap = _urmn_word_wrap(title, "heading", max(1, line_end - left),
+                                       self.right - left)
+                count_y = y
+                if not path and len(wrap) > 2:
+                    full = _urmn_word_wrap(title, "heading", self.right - left)
+                    if len(full) < len(wrap):
+                        wrap = full
+                        count_y = y + len(wrap) * _urmn_px(21)
+                        inline_take = False
+                if count_role == "lines":
+                    self.box(anchor - count_w - _urmn_px(9), count_y - _urmn_px(13),
+                             count_w + _urmn_px(9), _urmn_px(18), _URMN_STYLE["lines"][1], 3)
+                    self.word(anchor - count_w - _urmn_px(4), count_y, count_role, count_words)
+                else:
+                    self.word(anchor - count_w, count_y, count_role, count_words)
                 end = left
                 for idx, line in enumerate(wrap):
-                    span = action + (focus_end,) if idx == 0 and focus_end is not None else action
+                    span = action + (take_edge - action_width,) if idx == 0 and inline_take else action
                     end = left + self.word(left, y + idx * _urmn_px(21), "heading", line, action=span)
+                first_y = y
+                y += max(0, len(wrap) - 1) * _urmn_px(21)
+                count_below = count_y > y
                 if status:
                     label = {"met": u"Met", "unmet": u"Unmet", "hidden": u"Hidden"}[status]
                     x = end + _urmn_px(6 if status == "hidden" else 12)
                     w = _urmn_text(label, status)[0]
                     fill = _URMN_STYLE[status][1]
+                    if count_below:
+                        y = count_y
+                        x = left + _urmn_px(4 if fill else 0)
+                    elif x + w + _urmn_px(4) > (line_end if len(wrap) <= 1 else self.right):
+                        y += _urmn_px(21)
+                        x = left + _urmn_px(4 if fill else 0)
                     if fill:
                         self.box(x - _urmn_px(4), y - _urmn_px(14), w + _urmn_px(8),
                                  _urmn_px(20), fill, 3)
                     self.word(x, y, status, label)
+                y = max(y, count_y)
                 if path:
-                    self.word(self.right - _urmn_px(8), y, "chevron", u"\u203a", action=action)
+                    self.word(self.right - _urmn_px(8), first_y, "chevron", u"\u203a", action=action)
                 if take:
                     # On focus, uncovered by the count and independent from inspection.
+                    take_y = first_y
+                    if count_below:
+                        take_y = count_y
+                    elif not inline_take:
+                        y += _urmn_px(21)
+                        take_edge, take_y = self.right, y
                     proof = _urmm_note_key("paths") if path else take
-                    prefix = ("take", self.kind, pos, proof, take_edge, y, queued, action_word)
+                    prefix = ("take", self.kind, pos, proof, take_edge, take_y, queued, action_word)
                     self.parts.append(prefix)
-                y += max(0, len(wrap) - 1) * _urmn_px(21)
+                if green:
+                    self.parts.insert(card_start, ("box", self.pad - _urmn_px(2), first_y - _urmn_px(19),
+                        self.right - self.pad + _urmn_px(4), y - first_y + _urmn_px(28), _URMN_STYLE["next"][1], 4))
                 if path:
                     first_body = y + _urmn_px(31 if pos == rows[0][-1] else 30)
                 else:
@@ -3009,15 +3057,27 @@
         if menu is not None and _urm_setting("showChoicesNotification") and not urm_note_hidden("choices"):
             rows = _urmn_choose_model(menu)
             if rows:
-                cards.append(_URMNLayout("choices", rows, None).pack())
+                cards.append(_URMNLayout("choices", rows, None))
         if _urm_setting("showPathsNotification") and not urm_note_hidden("paths"):
             notice = _urmm_path_notice(_urm_gate_ahead(), _urm_ignored_names("path"), _urm_path_mutes())
             if notice is not None:
                 chain, mute_key = notice
                 rows = _urmn_check_model(chain)
                 if rows:
-                    cards.append(_URMNLayout("paths", rows, mute_key).pack())
-        return tuple(cards)
+                    cards.append(_URMNLayout("paths", rows, mute_key))
+        if len(cards) == 2:
+            _glass, (_left, top, _right, bottom) = _urmn_shell()
+            room = config.screen_height - _urmn_top() - _urmn_px(16) - top - bottom
+            first, second = cards
+            first_fixed = first.header_h + first.full_h - first.body_h
+            second_fixed = second.header_h + second.full_h - second.body_h
+            body_room = max(2, room - first_fixed - second_fixed)
+            first_body = first.body_h - first.header_h
+            second_body = second.body_h - second.header_h
+            first_share = min(first_body, max(body_room // 2, body_room - second_body))
+            first.fit_height(first_fixed + first_share)
+            second.fit_height(second_fixed + body_room - first_share)
+        return tuple(card.pack() for card in cards)
 
     def _urmn_open_arm(key, at):
         if key != _urmm_note_key("paths"):
@@ -3048,8 +3108,8 @@
             return Function(urm_corner_mute_ask, action[1])
         if kind == "code":
             return Function(urm_corner_open_code, action[1])
-        if kind == "close":
-            return Function(urm_note_close, action[1])
+        if kind == "minimize":
+            return Function(_urmn_set_minimized, action[1])
         return NullAction()
 
     def _urmn_open_replay(key, offer):

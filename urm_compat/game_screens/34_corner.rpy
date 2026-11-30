@@ -12,10 +12,11 @@ screen urm_corner():
         if filter_frame is not None:
             add filter_frame
         $ kinds = tuple(c[0] for c in cards)
+        $ minimized = urm_corner_minimized()
         $ spot = urm_corner_spot(kinds)
         $ about = urm_corner_key(kinds)
         $ beside = urm_corner_beside(kinds, max(c[1] for c in cards))
-        if spot:
+        if spot and not minimized:
             fixed:
                 xysize (spot[2], spot[3])
                 xalign 1.0
@@ -39,7 +40,7 @@ screen urm_corner():
             drag:
                 at urm_corner_keep_in(0 if spot else top)
                 drag_name urm_corner_drag_name(kinds)
-                draggable (about is not None)
+                draggable (about is not None and not minimized)
                 droppable False
                 focus_mask None
                 drag_handle (0, 0, _urmn_px(65), _urmn_px(34))
@@ -54,7 +55,51 @@ screen urm_corner():
                 vbox:
                     spacing _urmn_px(16)
                     for card index card[0] in cards:
-                        use urm_corner_card(card, beside, _urmcAt, pointed)
+                        if minimized:
+                            # Preserve the stack's alignment and drag position
+                            # while only the selected header control can take input.
+                            fixed:
+                                xysize (card[1], card[2])
+                                xalign 1.0
+                                if card[0] == (minimized if minimized in kinds else kinds[0]):
+                                    use urm_corner_restore(card, pointed)
+                        else:
+                            use urm_corner_card(card, beside, _urmcAt, pointed)
+
+screen urm_corner_restore(card, pointed):
+    $ label = "Expand notifications"
+    $ size = _urmn_px(20)
+    $ mark = _urmn_px(8)
+    $ x, y, w, h = next(part[1:5] for part in card[7] if part[0] == "word" and part[8] and part[8][0] == "minimize")
+    $ bx, by = x + (w - size) // 2, y + (h - size) // 2
+    $ glass, (left, top, right, bottom) = _urmn_shell(4)
+    fixed:
+        xpos (bx - left)
+        ypos (by - top)
+        xysize (size + left + right, size + top + bottom)
+        add glass
+    button:
+        style "urmk_button"
+        xpos bx
+        ypos by
+        xysize (size, size)
+        padding (0, 0)
+        alt label
+        tooltip urmk_tip_words(label)
+        action Function(_urmn_set_minimized)
+        fixed:
+            align (0.5, 0.5)
+            xysize (mark, mark)
+            add urmk_ring(("#095b8b" if pointed == label else "#19364a"), 0, max(1, _urmn_px(1)))
+    if pointed == label:
+        $ tw, th, _baseline, tip = _urmn_text(label, "tool")
+        $ pad = _urmn_px(4)
+        fixed:
+            xpos (bx + size - tw - pad * 2)
+            ypos (by + size + pad)
+            xysize (tw + pad * 2, th + pad * 2)
+            add urmk_pill("#eef2f5", pad)
+            add tip align (0.5, 0.5)
 
 screen urm_corner_card(card, beside, marked, pointed):
     $ kind, width, height, header_h, body_h, viewport_h, full_h, header, body, footer = card
@@ -136,7 +181,7 @@ screen urm_corner_parts(parts, kind, beside, note_key, marked, pointed, offset=0
                     xpos x
                     ypos (y + offset)
                     xysize (w, h)
-                    alt label
+                    alt ("Minimize notifications" if task[0] == "minimize" else label)
                     tooltip urmk_tip_words(tip)
                     padding (0, 0)
                     hover_background (None if heading else "#c7e8d6")
