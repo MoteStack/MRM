@@ -7,6 +7,10 @@ init 999 python:
     _URMNM_ROUTE_ENDS = ("Menu", "Return", "Call", "While", "UserStatement")
     _URMNM_ROUTE_QUIET = ("Label", "Pass", "EndTranslate", "Scene", "Show", "Hide",
                           "With", "Voice", "Camera", "ShowLayer")
+    _URMNM_ROUTE_AUDIO_HANDLERS = frozenset((
+        "execute_play_music", "execute_play_sound", "execute_queue_music",
+        "execute_queue_sound", "execute_stop_music", "execute_stop_sound",
+    ))
     _URMNM_ROUTE_SCAN = 480
     _URMNM_ROUTE_REGIONS = 16
 
@@ -91,10 +95,40 @@ init 999 python:
     def _urmnm_route_local(node):
         return _urmn_local_next(node) if type(node).__name__ in ("Translate", "TranslateSay") else node
 
+    def _urmnm_route_audio_operand(key, value):
+        if value is None or type(value) is bool:
+            return True
+        if not isinstance(value, _urmsg_texts):
+            return False
+        tree = _urmp_parse(value)
+        if key == "file" and isinstance(tree, (_urm_ast.List, _urm_ast.Tuple)):
+            return all(_urmsg_literal(item)[0] for item in tree.elts)
+        return _urmsg_literal(tree)[0]
+
+    def _urmnm_route_audio(node):
+        """Follow the link of a built-in audio cue with inert arguments."""
+        # Reading the pre-parsed data avoids invoking a custom statement parser.
+        parsed = node.parsed
+        if not parsed or node.code_block or node.subparses:
+            return False
+        name, operands = parsed
+        if not name or name[0] not in ("play", "queue", "stop"):
+            return False
+        entry = renpy.statements.registry.get(name)
+        if not entry or entry.get("next") is not None or entry.get("post_execute") is not None:
+            return False
+        code = getattr(entry.get("execute"), "__code__", None)
+        return (code is not None and code.co_name in _URMNM_ROUTE_AUDIO_HANDLERS
+                and _urmsg_file(code.co_filename) == "renpy/common/000statements.rpy"
+                and type(operands) is dict
+                and all(_urmnm_route_audio_operand(key, value) for key, value in operands.items()))
+
     def _urmnm_route_next(node, kind):
         if kind in _URMNM_ROUTE_QUIET or isinstance(node, renpy.ast.Say):
             return node.next
         if kind == "Python" and _urmnm_route_python(node) is not None:
+            return node.next
+        if kind == "UserStatement" and _urmnm_route_audio(node):
             return node.next
         return None
 
@@ -338,6 +372,8 @@ init 999 python:
                     rows.append(tuple(rule))
                     rows.extend(nested)
                 _urmn_forget_snapshot(snapshot)
+            elif kind == "UserStatement" and _urmnm_route_audio(node):
+                continue
             elif kind in _URMNM_ROUTE_ENDS or kind == "Jump":
                 break
         rows.extend(writes)

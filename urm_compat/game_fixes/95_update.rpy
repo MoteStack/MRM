@@ -2,7 +2,7 @@ init 999 python:
 
     # The build copies this version to the first lines of MRM_Install.bat.
     # Keep this in sync with the stable release tag.
-    URMU_VERSION = "1.1.7"
+    URMU_VERSION = "1.1.8"
     _URMU_NOTES = {
         "1.1.7": ("v1.1.7", "Adjust glass opacity in Look and toggle clickable spot pins from Quick access "
                    "when spots are available. One theme profile controls MRM's look, with Soft grey frost "

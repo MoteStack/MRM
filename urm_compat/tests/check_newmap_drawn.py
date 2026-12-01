@@ -244,6 +244,7 @@ init 1999 python:
         was_stack = getattr(store, "_urmsg_live_stack", None)
         try:
             _nmd_route_world(check)
+            _nmd_audio_routes(check, pic)
             _nmd_rounding(check)
             _nmd_rail_clipping(check)
             store.carol_trust, store.nerve, store.carol_nerve, store.branch = 0, 0, 1, "Jill"
@@ -885,6 +886,82 @@ PROBE_CODE += '''
               plan.stretch.count is None and plan.stretch.advanced is None and not plan.stretch.open_end,
               repr(plan.stretch))
 '''
+
+AUDIO_ROUTES = '''
+label nmd_audio_route:
+    "Listen for the signal."
+    play music "signal.ogg"
+    queue music ["bell.ogg", "signal.ogg"]
+    stop music fadeout 1.0
+    "The signal is clear."
+    menu:
+        "Enter the depot":
+            play sound "bell.ogg"
+            $ nmd_audio_points += 1
+            "The gate opens."
+        "Wait by the tracks":
+            "The signal repeats."
+    "We are through."
+    return
+
+label nmd_audio_dynamic:
+    "Wait for the music."
+    play music nmd_audio_expression()
+    "Its destination is uncertain."
+    return
+'''
+
+PROBE_CODE += '''
+    def nmd_audio_expression():
+        store.nmd_audio_calls += 1
+        return "signal.ogg"
+
+    def _nmd_audio_routes(check, pic):
+        # The installer's bare compiler has no native audio registrations.
+        # Load these statements after the running engine registers them.
+        renpy.load_string(_nmd_audio_fixture, filename="nmd_audio_fixture.rpy")
+        lookup = renpy.game.script.lookup
+        block = lookup("nmd_audio_route").block
+        here = _urmnm_route_local(block[0])
+        audio = next(node for node in block if type(node).__name__ == "UserStatement")
+        store.nmd_audio_points = store.nmd_audio_calls = 0
+        main = ((), ())
+        plan = _urmsg_drain(_urmnm_route_plan_steps(here, main, (), (), False))
+        active = store._urmnm_canvas_active
+        view = _URMNMCanvas(plan, True, None)
+        view.stamp = _urm_store_stamp()
+        store._urmnm_canvas_active = lambda: view
+        try:
+            words = _nmd_words((), pic("story_audio"))
+        finally:
+            store._urmnm_canvas_active = active
+        check("Story line draws both options beyond native audio cues",
+              "Enter the depot" in words and "Wait by the tracks" in words,
+              repr(words))
+        arm = plan.fork.arms[0] if plan.fork else None
+        check("an audio cue in a choice preserves its changes and dialogue count",
+              arm is not None and arm.count == 1
+              and any(cell[1] == "nmd_audio_points" for row in arm.rows for cell in row),
+              repr(arm))
+
+        dynamic_block = lookup("nmd_audio_dynamic").block
+        dynamic = _urmnm_route_local(dynamic_block[0])
+        dynamic_audio = next(node for node in dynamic_block if type(node).__name__ == "UserStatement")
+        trace, status = _urmsg_drain(_urmnm_route_walk_steps((dynamic, main), [40]))
+        check("an audio expression containing a call remains opaque and unexecuted",
+              status == "unknown" and trace[-1][0] is dynamic_audio and not store.nmd_audio_calls)
+
+        entry = renpy.statements.registry[("play", "music")]
+        execute = entry["execute"]
+        entry["execute"] = lambda *args: nmd_audio_expression()
+        try:
+            trace, status = _urmsg_drain(_urmnm_route_walk_steps((here, main), [40]))
+        finally:
+            entry["execute"] = execute
+        check("a game replacement for native play stays opaque and unexecuted",
+              status == "unknown" and trace[-1][0] is audio and not store.nmd_audio_calls)
+'''
+PROBE_CODE += "\n    _nmd_audio_fixture = %r\n" % AUDIO_ROUTES
 
 PROBE_FILES = {"nmd_story.rpy": (STORY + SHORT_CHECKS + WRAPPED + CROWDED_CHECK + CAPTION_GOAL + ROUTE_WORLD).encode("utf-8")}
 PROBE_ENTRY = "_nmd_probe"
