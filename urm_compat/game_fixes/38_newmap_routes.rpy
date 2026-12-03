@@ -146,11 +146,19 @@ init 999 python:
         rows = python_list()
         winner = None
         clear = True
+        changed = python_set(("g", name) for name in snapshot if name is not None)
+        projected = None in snapshot
         for at, (cond, target) in enumerate(_urmnm_route_if(node)):
             fallback = cond is None or _urmsg_is_else(cond)
             tree = None if fallback else _urmp_parse(cond)
             truth = True if fallback else _urmn_test(tree, snapshot)
-            terms = () if fallback else tuple(_urmn_rule(tree, snapshot) or ())
+            source = None
+            if not fallback:
+                # The map read values after other statements. The sheet
+                # has the live store and can still identify this check.
+                projected = projected or truth is None or bool(changed and _urmsg_test_keys(cond) & changed)
+                source = _urm_value_source("check", node, at, cond, uncertain=projected)
+            terms = () if fallback else _urmn_source_tokens(tuple(_urmn_rule(tree, snapshot) or ()), source)
             if clear and truth is True:
                 winner = at
             clear = clear and truth is False

@@ -1906,7 +1906,11 @@
         else ends the interaction - at a menu it would take a choice
         (plan check, must 1)."""
 
-        _urm_value_view(name, beside)
+        if isinstance(name, tuple):
+            name, source = name
+            _urm_value_view(name, beside, source)
+        else:
+            _urm_value_view(name, beside)
         return None
 
     def urm_corner_beside(kinds, natural=None):
@@ -2349,6 +2353,10 @@
                     continue
                 for stmt in tree.body:
                     effects = _urmn_python(stmt, snapshot)
+                    if len(tree.body) == 1 and len(effects) == 1 and effects[0][0] == "effect" and not (
+                            isinstance(stmt, _urm_ast.Assign) and isinstance(stmt.value, _urm_ast.Call)):
+                        source = _urm_value_source("write", node, None, node.code.source)
+                        effects = (("effect", _urmn_source_tokens(effects[0][1], source)),)
                     out.extend(effects)
                     if not effects and not isinstance(stmt, _urm_ast.Pass):
                         sourced = False
@@ -3168,7 +3176,9 @@
                 holds = known if predictions[at][2] else None
                 if not predicate:
                     predicate = (_urmn_token("note", _urmw_corner_fallback(cond, True)),)
-                words.append(("rule", predicate))
+                state, _number, told = predictions[at]
+                source = _urm_value_source("check", node, _arm, cond, uncertain=not told or state == "unknown")
+                words.append(("rule", _urmn_source_tokens(predicate, source)))
                 words.extend(on_check)
                 status = None if holds is None else "met" if holds else "unmet"
             effects, _known = _urmn_effects(payload, python_dict())

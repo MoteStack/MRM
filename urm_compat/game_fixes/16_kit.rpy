@@ -283,6 +283,7 @@ init 999 python:
     URMK_SEARCH_SHAPE = {"row-hover": 8, "frozen": 8, "switch": 20, "switch-stroke": 1, "row-selected": 10}
     URMK_SAVE_RADII = {"card": 14, "tile": 14, "drag": 8, "name": 8, "pill": 20,
                        "field": 10, "control": 16, "row-hover": 10}
+    URMK_SHEET_LADDER = (40, 52, 8, 12)  # knob, marked step, gap per empty stop, full range limit
     URMK_SHEET_RADII = {"icon-hover": 20, "button": 14, "face": 12, "meter": 2, "rung-hover": 10}
     URMK_RENAMER_RADIUS = 7
     URMK_UI_ICON_SIZE = {"hub-badge": 16, "search-query": 32, "search-freeze": 20,

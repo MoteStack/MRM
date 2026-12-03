@@ -656,6 +656,30 @@ PROBE = u'''init 1999 python:
             def ready_one_texture(self):
                 return False
 
+            def solid_texture(self, w, h, color):
+                import pygame_sdl2 as pygame
+                surf = pygame.Surface((max(1, int(w)), max(1, int(h))), pygame.SRCALPHA)
+                surf.fill(tuple(color))
+                return surf
+
+            def render_to_texture(self, what, alpha):
+                import pygame_sdl2 as pygame
+                __import__("renpy.display.swdraw")
+                w, h = what.get_size()
+                surf = pygame.Surface((max(1, int(w)), max(1, int(h))), pygame.SRCALPHA)
+                surf.fill((0, 0, 0, 0))
+                renpy.display.swdraw.draw(surf, None, what, 0, 0, True)
+                return surf
+
+            def is_pixel_opaque(self, what, x=None, y=None):
+                if x is None or y is None:
+                    # The newer native software renderer treats this form as opaque.
+                    return True
+                ix, iy = int(x), int(y)
+                if not (0 <= ix < what.width and 0 <= iy < what.height):
+                    return False
+                return bool(self.render_to_texture(what, True).get_at((ix, iy))[3])
+
             def __getattr__(self, name):
                 raise AttributeError("probe draw: " + name)
         _il = renpy.display.imagelike
@@ -1115,27 +1139,38 @@ PROBE = u'''init 1999 python:
         def _urm_key(k, u=u""):
             return (_pg.event.Event(_pg.KEYDOWN, key=k, mod=0, unicode=u, repeat=False, scancode=0), 0, 0)
 
+        def _urm_inside_sheet(sd):
+            motion_type = getattr(store, "_URMISheetMotion", None)
+            matches = []
+            if motion_type is not None:
+                sd.visit_all(lambda d: matches.append(d.child) if isinstance(d, motion_type) else None)
+            if matches:
+                native = matches[0]
+                inset = max(1, urmk_px(8))
+                return native.x + inset, native.y + native.h - inset
+            return config.screen_width - urmk_px(16 + 40), config.screen_height - urmk_px(40)
+
         # (Each of the three checks below stands on its own, so a build
         # that fails one still runs the others.)
         try:
             config.developer = False
             if renpy.display.draw is None:
                 renpy.display.draw = _URMProbeDraw()
-            _il.Solid.render = _il.Frame.render = _urm_fill_render
             _W, _H = config.screen_width, config.screen_height
-            _sx, _sy = _W - urmk_px(16 + 40), _H - urmk_px(40)
             _ui.clear()
-            _ev1 = _urm_sheet_events("urmi_sheet_at", (), {"name": "urmprobe_wn"}, _urmi_layer,
-                                     _urm_click(_sx, _sy)
-                                     + [(_pg.event.Event(_pg.MOUSEBUTTONDOWN, button=4, pos=(_sx, _sy), mod=0), _sx, _sy)]
-                                     + _urm_click(urmk_px(100), urmk_px(100)))
+            _vr, _vs = _urm_sheet_draw("urmi_sheet_at", (), {"name": "urmprobe_wn"}, _urmi_layer)
+            _sx, _sy = _urm_inside_sheet(_vs)
+            _ev1 = _urm_dispatch(_vr, _urm_click(_sx, _sy)
+                                 + [(_pg.event.Event(_pg.MOUSEBUTTONDOWN, button=4, pos=(_sx, _sy), mod=0), _sx, _sy)]
+                                 + _urm_click(urmk_px(100), urmk_px(100)))
             # the box open (a build whose box is always open has no step)
             if hasattr(store, "urmi_box_start"):
                 urmi_box_start("urmprobe_wn")
             _ev2 = _urm_sheet_events("urmi_sheet_at", (), {"name": "urmprobe_wn"}, _urmi_layer,
                                      [_urm_key(_pg.K_TAB, (u"%c" % 9)), _urm_key(_pg.K_PAGEUP), _urm_key(_pg.K_RETURN, (u"%c" % 13)),
                                       _urm_key(_pg.K_SPACE, u" "), _urm_key(_pg.K_ESCAPE)])
-            _ev3 = _urm_sheet_events("urmfl_flag_dialog", (), {"name": "urmprobe_bx"}, _urmi_layer, _urm_click(_sx, _sy))
+            _vr, _vs = _urm_sheet_draw("urmfl_flag_dialog", (), {"name": "urmprobe_bx"}, _urmi_layer)
+            _ev3 = _urm_dispatch(_vr, _urm_click(*_urm_inside_sheet(_vs)))
             _l.append("var_sheet_takes_its_events=%r" % ((_ev1, _ev2, _ev3) == (["taken"] * 5, ["taken"] * 5, ["taken", "taken"]) or (_ev1, _ev2, _ev3),))
         except Exception:
             import traceback as _tb

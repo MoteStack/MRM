@@ -256,12 +256,12 @@ init 999 python:
                 s.choice = True
                 if len(s.preview) < want:
                     texts = python_list()
-                    for item in node.items:
+                    for at, item in enumerate(node.items):
                         if item[2] is not None and item[0]:
                             texts.append(u'"%s"' % _urmp_plain(item[0], 50))
                     s.preview.append(u"(a choice: %s)" % u" / ".join(texts[:4]))
                 if depth < 6:
-                    for item in node.items:
+                    for at, item in enumerate(node.items):
                         _urmp_walk(item[2], s, budget, depth + 1, 0)
 
             elif isinstance(node, ast.Return):
@@ -545,11 +545,36 @@ init 999 python:
             return scene
         return u"early in %s" % ((filename or "?").split("/")[-1],)
 
-    def _urmp_rows(index, name):
-        rows = python_list()
+    def _urmp_row(index, node, kind, cond, block):
+        r = _URMPRow()
+        r.node, r.kind, r.cond, r.block = node, kind, cond, block
+        r.file = getattr(node, "filename", "?")
+        r.line = getattr(node, "linenumber", 0)
+        r.label = _urmp_scene(index, node, r.file, r.line)
+        r.scene = _urmp_scene_name(r.label, r.file)
+        r.earlier, r.source, r.option = (), None, None
+        r.other, r.other_kind = None, None
+        return r
+
+    def _urmp_if_row(index, node, slot):
+        entries = node.entries
+        cond, block = entries[slot]
+        r = _urmp_row(index, node, "if", cond, block)
+        r.earlier = tuple(test for test, _block in entries[:slot])
+        r.source = _urm_value_source("check", node, slot, cond)
+        if slot + 1 < len(entries):
+            nxt_cond, nxt_block = entries[slot + 1]
+            if nxt_cond.strip() == "True":
+                r.other, r.other_kind = nxt_block, "else"
+            else:
+                r.other_kind = "elif"
+        return r
+
+    def _urmp_read_rows(index, name, rows):
         done = python_set()
         ast = renpy.ast
         for site, _op, _lit in index.reads.get(name) or ():
+            yield
             nid = site[2]
             if nid in done:
                 continue
@@ -562,24 +587,6 @@ init 999 python:
             if (fn, ln) in done:
                 continue
             done.add((fn, ln))
-            scene = _urmp_scene(index, node, fn, ln)
-            scene_text = _urmp_scene_name(scene, fn)
-
-            def make(kind, cond, block):
-                r = _URMPRow()
-                r.node = node
-                r.kind = kind
-                r.cond = cond
-                r.block = block
-                r.other = None
-                r.other_kind = None
-                r.option = None
-                r.scene = scene_text
-                r.label = scene
-                r.file = fn
-                r.line = ln
-                return r
-
             if isinstance(node, ast.If):
                 entries = node.entries
                 for i, (cond, block) in enumerate(entries):
@@ -587,28 +594,46 @@ init 999 python:
                         continue
                     if name not in _urmp_names_of(index, cond):
                         continue
-                    r = make("if", cond, block)
-                    if i + 1 < len(entries):
-                        nxt_cond, nxt_block = entries[i + 1]
-                        if nxt_cond.strip() == "True":
-                            r.other = nxt_block
-                            r.other_kind = "else"
-                        else:
-                            r.other_kind = "elif"
-                    rows.append(r)
+                    rows.append(_urmp_if_row(index, node, i))
             elif isinstance(node, ast.Menu):
-                for item in node.items:
+                for at, item in enumerate(node.items):
                     cond = item[1]
                     if not cond or cond.strip() == "True" or item[2] is None:
                         continue
                     if name not in _urmp_names_of(index, cond):
                         continue
-                    r = make("option", cond, item[2])
+                    r = _urmp_row(index, node, "option", cond, item[2])
                     r.option = item[0]
+                    r.source = _urm_value_source("option", node, at, cond)
                     rows.append(r)
             elif isinstance(node, ast.While):
-                rows.append(make("loop", node.condition, node.block))
-        return rows
+                rows.append(_urmp_row(index, node, "loop", node.condition, node.block))
+    def _urmp_check_state(row, name, value):
+        """The selected branch of this check, evaluated in source order.
+
+        The answer concerns this occurrence at the given values. Earlier
+        game statements, future choices and custom menus can change it.
+        """
+        own = _urmp_ev(_urmp_parse(row.cond), name, value)
+        if own is not _URMP_UNK and not own:
+            return False
+        unknown = own is _URMP_UNK
+        for prior in row.earlier:
+            result = _urmp_ev(_urmp_parse(prior), name, value)
+            if result is _URMP_UNK:
+                unknown = True
+            elif result:
+                return False
+        return None if unknown else True
+
+    def _urmp_blocking_value(row, name, value):
+        """A known false simple requirement beside the one being edited."""
+        _tree, _mine, others = _urmp_atoms(row.cond, name)
+        for atom in others:
+            other = _urmi_name(atom)
+            if other and _urmp_ev(atom, name, value) is False:
+                return u"%s is false" % _urmm_pretty(other)
+        return None
 
     def _urmp_atoms(cond, name):
         tree = _urmp_parse(cond)
@@ -744,57 +769,62 @@ init 999 python:
         pass
 
 
-    def _urmp_writes(index, name):
+    def _urmp_read_writes(index, name, out, with_source=True):
         """Every assignment of `name`, with the choice or the condition behind it."""
 
-        out = python_list()
         done = python_set()
         for site, op, value, _text in index.writes.get(name) or ():
+            yield
             key = (site[0], site[1], op, repr(value))
             if key in done:
                 continue
             done.add(key)
-            node = index.nodes.get(site[2])
-            w = _URMPWrite()
-            w.op = op
-            w.value = value
-            w.ok = value is not None or op == "="
-            w.node = node
-            w.file = site[0]
-            w.line = site[1]
-            w.label = _urmp_scene(index, node, site[0], site[1])
-            w.scene = _urmp_scene_name(w.label, site[0])
-            w.menu = None
-            w.option = None
-            w.cond = None
-            w.unless = None
-            for parent, kind, extra in _urmsg_climb(index.parent, node):
-                if kind == "option":
-                    w.menu = parent
-                    w.option = extra
-                    break
-                if kind == "if" and w.cond is None and w.unless is None:
-                    if extra and extra.strip() != "True":
-                        w.cond = extra
-                    else:
-                        before = python_list()
-                        for c, _b in parent.entries:
-                            if c and c.strip() != "True":
-                                before.append(c)
-                        if before:
-                            w.unless = before
-                if kind == "label":
-                    break
-            out.append(w)
-        return out
+            out.append(_urmp_write_at(index, site, op, value, with_source))
 
-    def _urmp_mass_labels(index):
+    def _urmp_write_at(index, site, op, value, with_source=True):
+        node = index.nodes.get(site[2])
+        w = _URMPWrite()
+        w.op = op
+        w.value = value
+        w.ok = value is not None or op == "="
+        w.node = node
+        code = getattr(getattr(node, "code", None), "source", None)
+        w.source = _urm_value_source("write", node, None, code) if code and with_source else None
+        w.file = site[0]
+        w.line = site[1]
+        w.label = _urmp_scene(index, node, site[0], site[1])
+        w.scene = _urmp_scene_name(w.label, site[0])
+        w.menu = None
+        w.option = None
+        w.cond = None
+        w.unless = None
+        for parent, kind, extra in _urmsg_climb(index.parent, node):
+            if kind == "option":
+                w.menu = parent
+                w.option = extra
+                break
+            if kind == "if" and w.cond is None and w.unless is None:
+                if extra and extra.strip() != "True":
+                    w.cond = extra
+                else:
+                    before = python_list()
+                    for c, _b in parent.entries:
+                        if c and c.strip() != "True":
+                            before.append(c)
+                    if before:
+                        w.unless = before
+            if kind == "label":
+                break
+        return w
+
+    def _urmp_read_mass_labels(index):
         """Labels that set 15+ different names at once: chapter select, skip menus."""
 
         cache = _urmp_bucket("mass")
         key = id(index), index.finished_at
         if cache.get("key") == key:
-            return cache["labels"]
+            yield cache["labels"]
+            return
         tally = python_dict()
         total = 0
         for name, bucket in index.writes.items():
@@ -802,6 +832,7 @@ init 999 python:
             if total > 60000:
                 break
             for site, _op, _v, _t in bucket:
+                yield
                 label = _urmp_scene(index, index.nodes.get(site[2]), site[0], site[1])
                 if label is None:
                     continue
@@ -812,13 +843,14 @@ init 999 python:
                 names.add(name)
         found = python_set()
         for label, names in tally.items():
+            yield
             if len(names) >= 15:
                 found.add(label)
         cache["key"] = key
         cache["labels"] = found
-        return found
+        yield found
 
-    def _urmp_function_mentions(name):
+    def _urmp_read_function_mentions(name):
         """Names of the game's own functions whose code mentions `name`."""
 
         cache = _urmp_bucket("funcs")
@@ -828,6 +860,7 @@ init 999 python:
             count = 0
             try:
                 for fname, value in python_list(renpy.store.__dict__.items()):
+                    yield
                     if not isinstance(value, types.FunctionType):
                         continue
                     count += 1
@@ -859,5 +892,5 @@ init 999 python:
                 pass
             cache["map"] = found
         base = _urmp_re.split(r"[.\[]", name, 1)[0]
-        return cache["map"].get(base) or ()
+        yield cache["map"].get(base) or ()
 

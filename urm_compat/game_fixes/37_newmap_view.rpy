@@ -187,7 +187,11 @@ init 999 python:
 
     def urmnm_open_value(name):
         """Open a chip's variable sheet over Story line, returning None."""
-        _urm_value_view(name, None)
+        if isinstance(name, tuple):
+            name, source = name
+            _urm_value_view(name, None, source)
+        else:
+            _urm_value_view(name, None)
         return None
 
     def _urmnm_have_chips(gate, named=True):
@@ -198,6 +202,10 @@ init 999 python:
         if expr is not None:
             chips = urm_need_chips(expr, holds=holds, named=named)
             if chips:
+                if gate.source is not None:
+                    source = _urm_source_time(gate.source, gate.uncertain)
+                    return tuple((chip[0], chip[1], (chip[2], source)) if len(chip) > 2 and chip[2] else chip
+                                 for chip in chips)
                 return tuple(chips)
         if gate.have is not None:
             return ((gate.have, "gain" if holds else "loss", None),)

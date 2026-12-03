@@ -44,9 +44,11 @@ init 999 python:
         decides, a value written on the way to the test).
         """
 
-        __slots__ = ("test", "wanted", "words", "have", "holds", "told")
+        __slots__ = ("test", "wanted", "words", "have", "holds", "told", "source", "uncertain")
 
-        def __init__(self, test, wanted=True, told=True):
+        def __init__(self, test, wanted=True, told=True, source=None):
+            self.source = source
+            self.uncertain = False
             self.test = test
             self.wanted = wanted
             self.told = told
@@ -527,9 +529,10 @@ init 999 python:
         ways = python_list()
         starts = python_list()
         last = None
-        for at, ((kind, cond, block), (stmt, _arm)) in enumerate(zip(steps, metas)):
+        for at, ((kind, cond, block), (stmt, arm)) in enumerate(zip(steps, metas)):
             if kind == "gate":
-                one = _URMNMWay(None, (_URMNMGate(cond),))
+                source = _urm_value_source("check", stmt, arm, cond)
+                one = _URMNMWay(None, (_URMNMGate(cond, source=source),))
             else:
                 one = _URMNMWay(None, (), _urmnm_tail(kind, facts, at))
             if stmt is not None:
@@ -665,6 +668,7 @@ init 999 python:
             for way, (state, _number, told) in zip(step.ways, states):
                 for gate in way.gates:
                     gate.told = told
+                    gate.uncertain = not told or state == "unknown"
                     _urmnm_gate_now(gate)
             if any(state == "unknown" for state, _n, _t in states):
                 return

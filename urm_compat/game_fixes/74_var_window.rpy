@@ -45,8 +45,9 @@
         """(words, tone) for what one write does, without the name: the
         window is about one value, so its chips read +1, ON, = "flirt"."""
 
-        op, value = w.op, w.value
-        ok = _urm_value_ok(w)
+        return _urmp_chip_value(w.op, w.value, _urm_value_ok(w))
+
+    def _urmp_chip_value(op, value, ok):
         if op in ("+=", "-=") and ok and _urm_isnum(value):
             delta = value if op == "+=" else -value
             if delta >= 0:
@@ -116,6 +117,7 @@
             groups = python_dict()
             order = python_list()
             for r in shown_rows:
+                yield
                 words, value, sort = _urmp_requirement(r, name, now)
                 words = words.split(u" (with ", 1)[0]
                 if words not in groups:
@@ -127,6 +129,7 @@
                                           groups[k][1] if groups[k][1] is not None else 0,
                                           0 if k.startswith("exactly") else 1, k))
             for words in order:
+                yield
                 value, sort, members = groups[words]
                 g = _urmp_rung(words, value, sort, members, name, now)
                 if mode == "number":
@@ -136,6 +139,11 @@
                         g.reach = _urm_reach(g.value - now, ups, downs, unreadable)
                 rungs.append(g)
         p.win_rungs = rungs
+        for i, rung in enumerate(rungs):
+            yield
+            for row in rung.checks:
+                if row.source is not None:
+                    p.check_sources[row.source] = (i, row)
 
         # --- the story line: who gives it
         played = python_list()
@@ -144,6 +152,9 @@
             g = menus[id(m)]
             on_screen = m is current_menu
             for w in g:
+                yield
+                if w.source is not None:
+                    p.write_sources[w.source] = (_urmp_plain(w.option, 50), _urmp_chip(w)[0])
                 step = _URMPStep("give", u'"%s"' % _urmp_plain(w.option, 50), [_urmp_chip(w)], "")
                 if on_screen:
                     step.status = "screen"
@@ -157,6 +168,7 @@
                     step.status = "picked"
                     played.append((w.file or "", w.line, step))
         for w in auto:
+            yield
             step = _URMPStep("give", u"The game itself", [_urmp_chip(w)], "")
             if w.status in _URM_AHEAD:
                 step.status = "ahead"
@@ -216,10 +228,6 @@
         ("loss", u"Only by changing it here"),
     ))
 
-    # The ladder, at 1080 lines: the knob, the room between two values to
-    # scale and evenly spaced, the most whole numbers drawn to scale.
-    URMI_LADDER = (40, 56, 64, 12)
-
     # Keys the open box lets through to the story (an older engine's Input
     # passes them): skip, rollback, roll forward. The sheet takes them.
     URMI_BOX_KEYS = ("K_TAB", "K_PAGEUP", "repeat_K_PAGEUP", "K_PAGEDOWN", "repeat_K_PAGEDOWN")
@@ -270,17 +278,17 @@
     URMI_SHEET_W = 560          # the sheet's maximum width at 1080 lines
     URMI_SHEET_EDGE = 16        # its gap to the screen's edge, and to what asked
 
-    def urmi_sheet_place(beside, width, sheet, gap, off=None):
-        """Left edge of the fitted panel, in pixels. Prefer left of the
-        card, then right, then the usual bottom-right corner."""
-
-        if beside:
-            left, right = beside
-            if left - gap - sheet >= gap:
-                return left - gap - sheet
-            if right + gap + sheet <= width - gap:
-                return right + gap
-        return max(gap, width - sheet - (gap if off is None else off))
+    def _urmp_sheet_position(width, height, sheet_w, sheet_h, off=None, moved=None):
+        """Place the measured body inside the screen."""
+        gap = urmk_px(URMI_SHEET_EDGE)
+        if moved is not None:
+            x, y = moved
+        elif off is None:
+            x, y = (width - sheet_w) // 2, (height - sheet_h) // 2
+        else:
+            x, y = width - sheet_w - urmk_px(off), height - sheet_h - gap
+        return (max(gap, min(int(x), width - sheet_w - gap)),
+                max(gap, min(int(y), height - sheet_h - gap)))
 
     def urmi_sheet_room():
         """The available width inside the panel and its screen margins."""
@@ -307,24 +315,76 @@
                 dest.blit(surf, pos, main, main)
             return pos
 
-    def urmi_sheet_anchor(beside, off):
+    class _URMISheetMotion(renpy.display.core.Displayable):
+        """A native drag whose measured body centers and stays on screen."""
+
+        def __init__(self, child, name, off):
+            super(_URMISheetMotion, self).__init__()
+            self.child, self.name, self.off = child, name, off
+
+        def render(self, width, height, st, at):
+            drag = self.child
+            ui = _urmp_bucket("ui")
+            key = ("sheet moved", self.name)
+            if renpy.display.focus.get_grab() is drag and getattr(drag, "drag_moved", False):
+                ui[key] = (drag.x, drag.y)
+            body = renpy.display.render.render(drag, width, height, st, at)
+            x, y = _urmp_sheet_position(width, height, body.width, body.height, self.off, ui.get(key))
+            drag.x = drag.last_x = drag.target_x = x
+            drag.y = drag.last_y = drag.target_y = y
+            drag.parent_width, drag.parent_height = width, height
+            view = renpy.display.render.Render(width, height)
+            view.blit(body, (x, y))
+            return view
+
+        def event(self, ev, x, y, st):
+            drag = self.child
+            return drag.event(ev, x - (drag.last_x or 0), y - (drag.last_y or 0), st)
+
+        def visit(self):
+            return [self.child]
+
+    def urmi_sheet_anchor(name, off):
+        return lambda child: _URMISheetMotion(child, name, off)
+
+    def urmi_sheet_dropped(name):
+        def dropped(drags, _target):
+            drag = drags[0]
+            _urmp_bucket("ui")[("sheet moved", name)] = (drag.x, drag.y)
+            renpy.redraw(drag, 0)
+        return dropped
+
+    def urmi_sheet_grip(title, room, page):
         gap = urmk_px(URMI_SHEET_EDGE)
-        offset = None if off is None else urmk_px(off)
+        left = gap + (urmk_px(48) if page else 0)
+        width = min(room, urmk_text_width(title, "urmk_l"))
+        return (left, gap, max(1, width), urmk_px(40))
 
-        def coordinates(width, height, w, h):
-            return (urmi_sheet_place(beside, width, w, gap, offset), height - gap - h)
+    def urmi_sheet_cover(grip):
+        """Leave the title available to the drag underneath the buttons."""
+        x, y, w, h = grip
+        cache = _urmp_bucket("sheet grip")
+        cover = cache.get(grip)
+        if cover is None:
+            if len(cache) >= 32:
+                cache.clear()
+            solid = urmk_colour("drag-grip")
+            cover = cache[grip] = Fixed(Solid(solid, xsize=x), Solid(solid, ysize=y),
+                                      Solid(solid, xpos=x + w), Solid(solid, ypos=y + h))
+        return cover
 
-        return lambda child: _URMISheetPosition(child, coordinates)
-
-    def urmi_sheet_popup(top, beside, off):
+    def urmi_sheet_popup(top, name, off):
         def coordinates(width, height, w, h):
             gap = urmk_px(URMI_SHEET_EDGE)
-            sw = config.screen_width
-            left = urmi_sheet_place(beside, sw, width, gap, None if off is None else urmk_px(off))
-            # Usually below the header. On a very short sheet, open above
-            # it, leaving the same header icon available to close the menu.
-            y = top if top + h <= height + gap else -h - urmk_px(4)
-            return (max(gap - left, width - urmk_px(24) - w), y)
+            sw, sh = config.screen_width, config.screen_height
+            left, upper = _urmp_sheet_position(sw, sh, width, height, off,
+                                               _urmp_bucket("ui").get(("sheet moved", name)))
+            x = left + width - urmk_px(24) - w
+            y = upper + top
+            if y + h > sh - gap:
+                y = upper - h - urmk_px(4)
+            return (max(gap, min(x, sw - gap - w)) - left,
+                    max(gap, min(y, sh - gap - h)) - upper)
 
         return lambda child: _URMISheetPosition(child, coordinates)
 
@@ -361,7 +421,7 @@
 
     def urmi_ladder_width(rows):
         w = 0
-        for _y, number, _tone, words, _muted, rung, _value, ahead in rows:
+        for _y, number, _tone, words, _muted, rung, _value, ahead, status, _active in rows:
             one = max(urmk_px(32), urmk_text_width(number, "urmk_m_medium"))
             if ahead:
                 one += urmk_px(20) + urmk_px(12)  # the rotated diamond
@@ -369,25 +429,31 @@
                 one += urmk_text_width(urmi_row_words(words), "urmk_m") + urmk_px(12)
             if rung is not None:
                 one += urmk_text_width(u"\ue5cc", "urmk_icon") + urmk_px(8)
+            if status:
+                one += urmk_text_width(status[0], "urmk_s") + urmk_px(12)
             w = max(w, one)
-        return int(w + urmk_px(URMI_LADDER[0]) + urmk_px(8) + 2 * urmk_px(8))
+        return int(w + urmk_px(URMK_SHEET_LADDER[0]) + urmk_px(8) + 2 * urmk_px(8))
 
-    def urmi_sheet_beside(name, beside=None):
+    def urmi_sheet_beside(name, beside=None, source=None):
         """Show the sheet of `name` on our layer, beside (left, right)."""
 
         if renpy.has_screen("urmi_sheet_at"):
             urmi_sheet_reset(name)
-            renpy.show_screen("urmi_sheet_at", name=name, beside=beside, _layer=_urmi_layer)
+            renpy.show_screen("urmi_sheet_at", name=name, beside=beside, source=source, _layer=_urmi_layer)
 
-    _urm_value_viewer_add(urmi_sheet_beside)
+    _urm_value_viewer_add(urmi_sheet_beside, with_source=True)
 
     def urmi_sheet_reset(name):
         """A sheet opens on its first page, with nothing picked or typed."""
 
         ui = _urmp_bucket("ui")
         for key in (("rung", name), ("preview", name), ("more", name),
-                    ("delete", name), ("box", name), ("box_error", name), ("set", name)):
+                    ("delete", name), ("box", name), ("box_error", name),
+                    ("set", name), ("sheet moved", name)):
             ui.pop(key, None)
+        scroll = _urmp_bucket("sheet_scroll")
+        scroll.pop((name, False), None)
+        scroll.pop((name, True), None)
 
     def urmi_rung(p, index):
         """The rung the sheet is turned to, or None."""
@@ -402,6 +468,7 @@
         ui = _urmp_bucket("ui")
         ui[("rung", name)] = index
         ui.pop(("more", name), None)
+        _urmp_bucket("sheet_scroll").pop((name, True), None)
         renpy.restart_interaction()
 
     # ---- the ladder
@@ -412,7 +479,7 @@
     def _urmp_slots(p, now):
         """The values the knob stops at, lowest first, and whether they are
         drawn to scale. Every whole number from the bottom to the top when
-        there are URMI_LADDER[3] or fewer; else only the values that mean
+        there are URMK_SHEET_LADDER[3] or fewer; else only the values that mean
         something - each rung, the value now and the two ends - evenly
         spaced (money 0 to 10,000: the user's pick, 2026-11-22). The bottom
         is 0 or lower; the top a step above the highest rung or the value
@@ -427,7 +494,7 @@
         hi = max(vals)
         if all(_urmp_whole(v) for v in vals):
             hi = hi + max(1, (hi - lo) // 4)
-            if hi - lo + 1 <= URMI_LADDER[3]:
+            if hi - lo + 1 <= URMK_SHEET_LADDER[3]:
                 return python_list(range(lo, hi + 1)), True
         else:
             hi = hi + max(1, (hi - lo) / 4.0)
@@ -471,33 +538,75 @@
         _urmp_bucket("ui").pop(("preview", name), None)
         renpy.restart_interaction()
 
-    def urmi_ladder(name):
-        """The ladder as the screen draws it: (height, rows, track, knob)
-        at this game's size, or None when the value is no number on a
-        ladder. rows: (y of its middle, the number, its tone or None, words,
-        muted, the rung to open or None, the value) top to bottom; track:
-        (top, bottom) of the line; knob: (y, from y, to y) - where it
-        stands, and the lit stretch from the value now to it."""
+    def _urmp_ladder_positions(marked):
+        """Distance up from the lowest stop, shared by the rail and its drag."""
+        _knob, step, empty, _most = URMK_SHEET_LADDER
+        step, empty = urmk_px(step), urmk_px(empty)
+        distances = python_list([0])
+        bottom = 0
+        for top in sorted(marked):
+            if top <= bottom:
+                continue
+            gap = top - bottom
+            span = step + (gap - 1) * empty
+            start = distances[-1]
+            distances.extend(start + span * i // gap for i in range(1, gap + 1))
+            bottom = top
+        return distances
 
+    def _urmp_projected_source(source):
+        return bool(source and source[0] == "projected")
+
+    def _urmp_selected_check(panel, source):
+        if _urmp_projected_source(source):
+            source = source[1]
+        cursor = getattr(panel, "text_cursor", None)
+        return cursor.exact(source) if cursor is not None else panel.check_sources.get(source)
+
+    def _urmp_page_check(panel, selected, index):
+        """Whether a resolved source check belongs to the page being shown."""
+        if selected is None:
+            return None
+        rung, row = selected
+        if index is None:
+            return row
+        cursor = getattr(panel, "text_cursor", None)
+        if cursor is None:
+            return row if index == rung else None
+        if 0 <= index < len(cursor.rows):
+            group = cursor.rows[index]
+            for kind, target, _op, value in cursor.index._condition(row.cond):
+                if kind == "cmp" and target == cursor.name and _urmp_text_words(value) == group.words:
+                    return row
+        return None
+
+    def _urmp_source_state(row, name, value, source):
+        return None if _urmp_projected_source(source) else _urmp_check_state(row, name, value)
+
+    def urmi_ladder(name, source=None):
+        """The ladder's rows, height and exact drag stops, or None."""
         p = urm_panel(name)
         now = _urmp_value(name)
         slots, _scale = _urmp_slots(p, now)
         if len(slots) < 2 or not _urm_isnum(now):
             return None
-        knob, scaled, even, _most = URMI_LADDER
-        step = urmk_px(scaled if _scale else even)
-        k = urmk_px(knob)
+        k = urmk_px(URMK_SHEET_LADDER[0])
         n = len(slots)
-        height = k + (n - 1) * step
-
-        def y_of(i):
-            return k // 2 + (n - 1 - i) * step
-
         at = python_dict()
         for i, g in enumerate(p.win_rungs):
             if _urm_isnum(g.sort):
                 at.setdefault(_urmp_slot_of(slots, g.sort), python_list()).append(i)
         here = _urmp_slot_of(slots, now)
+        distances = _urmp_ladder_positions(python_set(at) | python_set((0, here, n - 1)))
+        height = k + distances[-1]
+
+        def y_of(i):
+            return k // 2 + distances[-1] - distances[i]
+
+        shown = urmi_preview(name)
+        value_for_check = now if shown is _URMP_UNK else shown
+        selected = _urmp_selected_check(p, source)
+        quiet = source is not None and selected is None and shown is _URMP_UNK
         rows = python_list()
         for i in range(n - 1, -1, -1):
             value = slots[i]
@@ -506,29 +615,58 @@
                 gs = [p.win_rungs[j] for j in rungs]
                 ahead = any(g.ahead for g in gs)
                 tone = gs[0].reach if ahead else None
-                words = u" \u00b7 ".join(urmi_rung_words(p, g) for g in gs)
-                if i == here and slots[i] == now:
+                words = u" \u00b7 ".join(urmi_needs_words(g) if quiet else urmi_rung_words(p, g) for g in gs)
+                status = None
+                rung = rungs[0]
+                local = selected is not None and selected[0] in rungs
+                occurrence = None
+                if local:
+                    rung, occurrence = selected
+                    if occurrence is not p.win_rungs[rung].big:
+                        words = _urmp_ladder_cue(occurrence) or urmi_needs_words(p.win_rungs[rung])
+                elif shown is not _URMP_UNK and len(gs) == 1 and len(gs[0].checks) == 1:
+                    occurrence = gs[0].checks[0]
+                if occurrence is not None:
+                    result = _urmp_source_state(occurrence, name, value_for_check, source)
+                    if result is not None:
+                        status = (u"Met", "gain") if result else (u"Blocked", "warn")
+                        tone = status[1]
+                if i == here and not quiet and shown is _URMP_UNK and selected is None:
                     words += u" \u00b7 you are here"
-                rows.append((y_of(i), _urm_number(value), tone, words, not ahead,
-                             rungs[0], value, ahead))
+                active = (shown is not _URMP_UNK and shown == value) or local
+                rows.append((y_of(i), _urm_number(value), tone if not quiet else None, words, not ahead,
+                             rung, value, ahead and not quiet, status, active))
             elif i == here and slots[i] == now:
-                rows.append((y_of(i), _urm_number(value), None, u"you are here", True,
-                             None, value, False))
+                words = u"" if quiet else u"you are here"
+                rows.append((y_of(i), _urm_number(value), None, words, True, None, value, False, None, False))
             elif i in (0, n - 1):
-                rows.append((y_of(i), _urm_number(value), None, u"", True, None, value, False))
-        shown = urmi_preview(name)
+                rows.append((y_of(i), _urm_number(value), None, u"", True, None, value, False, None, False))
         to = _urmp_slot_of(slots, shown) if _urm_isnum(shown) else here
-        return (height, rows, (k // 2, height - k // 2), (y_of(to), y_of(here), y_of(to)))
+        return (height, rows, (k // 2, height - k // 2), (y_of(to), y_of(here), y_of(to)),
+                (tuple(slots), tuple(distances), to))
 
     def urmi_rung_words(p, g):
         """What a rung of the ladder says: the first line of its biggest
         place, or what it asks; "exactly 2" or "4 or less" said in full, so
         it is never read as a step to climb to."""
 
-        words = g.title or u""
+        words = _urmp_ladder_cue(g.big) or u""
         if p.mode == "number" and not g.words.endswith(u" or more"):
             return (g.words + u" \u00b7 " + words) if words else g.words
         return words or g.words
+
+    def _urmp_ladder_cue(row):
+        """Use the scene's own opening phrase in the narrow ladder."""
+        if row is None:
+            return None
+        if row.option is not None:
+            return _urmp_plain(row.option, 60)
+        first = row.summary.first_node
+        words = _urmp_plain(getattr(first, "what", "") or "", 110)
+        if words:
+            phrase = _urmp_re.split(r"[.!?](?:\s|$)|[,;]\s", words, maxsplit=1)[0] or words
+            return u"\u201c%s\u201d" % phrase
+        return None
 
     _urmp_knob_kind = python_list()
 
@@ -543,27 +681,28 @@
             return _urmp_knob_kind[0]
 
         class _URMPKnob(BarValue):
-            def __init__(self, name, slots, index):
+            def __init__(self, name, slots, distances, index):
                 self.name = name
-                self.slots = tuple(slots)
+                self.slots = slots
+                self.distances = distances
                 self.index = index
 
             def __eq__(self, other):
-                return isinstance(other, _URMPKnob) and (self.name, self.slots) == (other.name, other.slots)
+                return isinstance(other, _URMPKnob) and (self.name, self.slots, self.distances) == (other.name, other.slots, other.distances)
 
             def __ne__(self, other):
                 return not self.__eq__(other)
 
             def __hash__(self):
-                return hash((self.name, self.slots))
+                return hash((self.name, self.slots, self.distances))
 
             def changed(self, value):
-                i = int(round(value))
-                if 0 <= i < len(self.slots) and self.slots[i] != urmi_preview(self.name):
+                i = min(range(len(self.distances)), key=lambda i: abs(self.distances[i] - value))
+                if self.slots[i] != urmi_preview(self.name):
                     urmi_preview_set(self.name, self.slots[i])
 
             def get_adjustment(self):
-                return ui.adjustment(range=float(len(self.slots) - 1), value=float(self.index),
+                return ui.adjustment(range=float(self.distances[-1]), value=float(self.distances[self.index]),
                                      step=1.0, page=0.0, changed=self.changed)
 
             def get_style(self):
@@ -572,52 +711,162 @@
         _urmp_knob_kind.append(_URMPKnob)
         return _URMPKnob
 
-    def urmi_knob(name):
-        """The knob of the ladder of `name` (a bar's value)."""
-
-        p = urm_panel(name)
-        now = _urmp_value(name)
-        slots, _scale = _urmp_slots(p, now)
-        shown = urmi_preview(name)
-        return _urmp_knob_class()(name, slots, _urmp_slot_of(slots, shown if _urm_isnum(shown) else now))
+    def urmi_knob(name, rail=None):
+        """The bar and the painted ladder use the same stops."""
+        if rail is None:
+            rail = urmi_ladder(name)[4]
+        return _urmp_knob_class()(name, *rail)
 
     # ---- looking at a value before Set
 
     def _urmp_flips(p, name, now, value):
-        """[(words, tone, rung)] for each rung with places still ahead whose
-        answer the value flips: green "opens", red "closes"."""
+        """Preview exact local checks. A comparison alone cannot open a route."""
 
         out = python_list()
         for i, g in enumerate(p.win_rungs):
-            if not g.ahead:
-                continue
-            if p.mode == "bool":
-                before = None if now is _URMP_UNK else bool(now) == (g.words == u"true")
-                after = bool(value) == (g.words == u"true")
-            else:
-                before = _urmp_holds(g.checks, name, now)
-                after = _urmp_holds(g.checks, name, value)
-            what = _urmp_plain(urmi_rung_words(p, g), 44)
-            if after is True and before is not True:
-                out.append((u"opens " + what, "gain", i))
-            elif after is False and before is True:
-                out.append((u"closes " + what, "loss", i))
+            for row in g.checks:
+                if row.status not in _URM_AHEAD:
+                    continue
+                if _urmp_holds((row,), name, now) == _urmp_holds((row,), name, value):
+                    continue
+                before = _urmp_check_state(row, name, now)
+                after = _urmp_check_state(row, name, value)
+                if after is True:
+                    out.append((u"Check met at this value", "gain", i))
+                elif after is None or before is None:
+                    out.append((u"Outcome uncertain", "plain", i))
+                elif before is True:
+                    out.append((u"Check blocked at this value", "warn", i))
+                elif _urmp_holds((row,), name, value) is True:
+                    reason = _urmp_blocking_value(row, name, value)
+                    words = u"Check still blocked"
+                    if reason:
+                        words += u" \u00b7 " + reason
+                    out.append((words, "warn", i))
         return out
 
-    def urmi_looking(name):
+    def urmi_preview_words(name, value, flag=False):
+        return urmi_value_words(value, "bool" if flag or urm_panel(name, defer=True).mode == "bool" else None)
+
+    def urmi_looking(name, panel=None, source=None):
         """What the sheet says while the player looks at a value before Set:
         (its words, [(chip words, tone, rung)], the value), or None."""
 
         value = urmi_preview(name)
         if value is _URMP_UNK:
             return None
-        p = urm_panel(name)
-        chips = _urmp_flips(p, name, _urmp_value(name), value)
+        p = panel if panel is not None else urm_panel(name)
+        selected = _urmp_selected_check(p, source)
+        if selected is not None:
+            index, row = selected
+            state = _urmp_source_state(row, name, value, source)
+            if state is True:
+                chip = (u"Check met at this value", "gain", index)
+            elif state is False:
+                reason = _urmp_blocking_value(row, name, value)
+                words = u"Check still blocked \u00b7 " + reason if reason else u"Check blocked at this value"
+                chip = (words, "warn", index)
+            else:
+                chip = (u"Outcome uncertain", "plain", index)
+            chips = python_list((chip,))
+        elif source and source[0] in ("check", "option", "projected"):
+            chips = python_list()
+        elif getattr(p, "text_cursor", None) is not None:
+            chips = python_list()
+            for i, group in enumerate(p.text_cursor.rows):
+                if group.count == 1 and group.value == value:
+                    row = _urmp_if_row(p.text_cursor.index, group.node, group.slot)
+                    state = _urmp_check_state(row, name, value)
+                    if state is True:
+                        chips.append((u"Check met at this value", "gain", i))
+                    elif state is False:
+                        chips.append((u"Check blocked at this value", "warn", i))
+                    break
+        else:
+            chips = _urmp_flips(p, name, _urmp_value(name), value)
+        if len(chips) > 1:
+            chips.sort(key=lambda chip: p.win_rungs[chip[2]].value != value)
         if not chips:
-            chips = python_list(((u"nothing ahead changes", "plain", None),))
+            chips = python_list(((u"Outcome uncertain", "plain", None),))
         return (urmi_value_words(value, p.mode == "bool" and "bool" or None), chips, value)
 
-    def urmi_sides(name):
+    def _urmp_text_grid(name, panel, room):
+        cursor = getattr(panel, "text_cursor", None)
+        if cursor is None:
+            return None
+        state = _urmp_sheet_scroll(name, False)
+        state["virtual"] = True
+        limit = state["limit"]
+        state["total"] = len(cursor.rows) + int(cursor.more)
+        if state["total"] > limit and not state["adj"].range:
+            state["adj"].range = 1
+        pending = _urmp_bucket("pending")
+        if (len(cursor.rows) < limit and cursor.more
+                and (pending.get("text cursor") is not cursor
+                     or _urm_work_state("variable panel text rows") not in ("waiting", "running"))):
+            pending["text cursor"] = cursor
+            def work():
+                for step in cursor.read(limit):
+                    if step:
+                        yield _URMWorkDone()
+                        return
+                    yield
+            _urm_work_slices("variable panel text rows", work, _urmp_panel_repaint, first=True)
+        preview = urmi_preview(name)
+        now = _urmp_value(name) if preview is _URMP_UNK else preview
+        gap = urmk_px(8)
+        button_h = urmk_px(32 * urmk_look.text) + urmk_px(24 * urmk_look.text) + gap * 2
+        pitch = button_h + gap
+        layout_key = (room, button_h, gap)
+        if layout_key != cursor.grid_key:
+            cursor.grid_key = layout_key
+            cursor.grid = python_list()
+        points = cursor.grid
+        x = y = 0
+        if points:
+            left, y, width, _words = points[-1]
+            x = left + width + gap
+        for i in range(len(points), len(cursor.rows)):
+            group = cursor.rows[i]
+            n = group.count
+            places = u"%d place%s" % (n, "" if n == 1 else "s")
+            width = min(room, max(urmk_text_width(group.words, "urmk_m_medium"),
+                                  urmk_text_width(places, "urmk_s")) + gap * 4)
+            if x and x + width > room:
+                x = 0
+                y += pitch
+            points.append((x, y, width, places))
+            x += width + gap
+        value = state["adj"].value
+        lo, hi = value - urmk_px(320), value + config.screen_height + urmk_px(120)
+        out = python_list()
+        n = min(len(cursor.rows), limit)
+        xmaximum = 0
+        for i in range(n):
+            x, y, width, _places = points[i]
+            xmaximum = max(xmaximum, x + width)
+        for i in range(n):
+            x, y, width, places = points[i]
+            if y + pitch < lo:
+                continue
+            if y > hi:
+                break
+            group = cursor.rows[i]
+            lit = now == group.value and (preview is _URMP_UNK or type(now) is type(group.value))
+            out.append((i, x, y, width, group.words, places, lit, group.value))
+        return (xmaximum, points[n - 1][1] + button_h if n else button_h, out)
+
+    def urmi_text_rows(grid):
+        """Group the visible chips into native horizontal rows."""
+        width, height, chips = grid
+        rows = python_list()
+        for index, _x, y, _width, words, places, lit, value in chips:
+            if not rows or rows[-1][0] != y:
+                rows.append((y, python_list()))
+            rows[-1][1].append((index, words, places, lit, value))
+        return width, height, rows
+
+    def urmi_sides(name, windowed=False):
         """A yes/no value's two sides, or a text value's values: [(words,
         how many places, lit, the rung, the value or None)], the side that
         holds now lit; looked at, the one looked at lit instead."""
@@ -627,7 +876,8 @@
             return python_list()
         looking = urmi_preview(name)
         out = python_list()
-        for i, g in enumerate(p.win_rungs):
+        rungs = _urmp_scroll_rows(name, False, p.win_rungs) if windowed and p.mode == "value" else p.win_rungs
+        for i, g in enumerate(rungs):
             value = g.value if g.value is not _URMP_NOSET else None
             if looking is not _URMP_UNK:
                 lit = value is not None and value == looking and type(value) is type(looking)
@@ -798,12 +1048,14 @@
         ui[("box", name)] = _urm_number(now) if _urm_isnum(now) else u"%s" % (now,)
         for k in (("box_error", name), ("preview", name), ("more", name)):
             ui.pop(k, None)
+        _urmp_bucket("sheet_scroll").pop((name, False), None)
         renpy.restart_interaction()
 
     def urmi_box_close(name):
         ui = _urmp_bucket("ui")
         ui.pop(("box", name), None)
         ui.pop(("box_error", name), None)
+        _urmp_bucket("sheet_scroll").pop((name, False), None)
         renpy.restart_interaction()
 
     def urmi_box_step(name, delta):
@@ -845,22 +1097,40 @@
             ui[("box_error", name)] = error
             renpy.restart_interaction()
 
-    def urmi_box_checks(name):
+    def urmi_box_checks(name, windowed=False):
         """The values the game checks for, as chips under the box: [(words,
         value)], lowest first."""
 
         p = urm_panel(name)
-        out = python_list()
-        for g in p.win_rungs:
-            if g.value is _URMP_NOSET or g.value is None or isinstance(g.value, bool):
-                continue
-            out.append((urmi_value_words(g.value), g.value))
-        return out
+        if getattr(p, "text_cursor", None) is not None:
+            grid = _urmp_text_grid(name, p, urmi_sheet_room())
+            return [(row[4], row[-1]) for row in grid[2]]
+        values = [g.value for g in p.win_rungs if g.value is not _URMP_NOSET and g.value is not None
+                  and not isinstance(g.value, bool)]
+        if windowed:
+            values = _urmp_scroll_rows(name, False, values)
+        return [(urmi_value_words(value), value) for value in values]
 
     # ---- the rest of the sheet
 
-    def urmi_verdict(name):
-        return urm_panel(name).win_verdict
+    def urmi_verdict(name, source=None):
+        p = urm_panel(name)
+        if source is None:
+            return p.win_verdict
+        cursor = getattr(p, "text_cursor", None)
+        write = cursor.write(source) if cursor is not None else p.write_sources.get(source)
+        if write is not None:
+            return (u"%s \u00b7 %s" % write, "plain")
+        selected = _urmp_selected_check(p, source)
+        if selected is not None:
+            _index, row = selected
+            now = _urmp_value(name)
+            state = _urmp_source_state(row, name, now, source)
+            why = _urmp_blocking_value(row, name, now) if state is False else None
+            return (u"Selected check \u00b7 " + (why or (u"met" if state is True else
+                     u"blocked" if state is False else u"outcome uncertain")),
+                    "gain" if state is True else "warn" if state is False else "plain")
+        return None
 
     def urmi_choices(name):
         """The choice on screen: [(its number, its words, [(chip words,
@@ -895,26 +1165,183 @@
             return u"1 line"
         return u"about %d lines" % n
 
-    def urmi_page(name):
+    def _urmp_sheet_scroll(name, detail):
+        """Draw an initial screenful, then add rows as the player scrolls."""
+        scroll = _urmp_bucket("sheet_scroll")
+        key = (name, detail)
+        if key not in scroll:
+            if len(scroll) >= 16:
+                scroll.clear()
+            screenful = 36 if detail else 18
+            state = python_dict(limit=screenful, total=0)
+
+            def changed(value):
+                adj = state["adj"]
+                if state.get("virtual"):
+                    band = int(value) // max(1, urmk_px(128))
+                    if state.get("band") != band:
+                        state["band"] = band
+                        renpy.restart_interaction()
+                if value >= adj.range - adj.page and state["limit"] < state["total"]:
+                    state["limit"] += screenful
+                    renpy.restart_interaction()
+
+            def ranged(adj):
+                if not adj.range:
+                    changed(0)
+
+            state["adj"] = ui.adjustment(range=1, changed=changed, ranged=ranged)
+            scroll[key] = state
+        return scroll[key]
+
+    def urmi_sheet_adjustment(name, detail):
+        return _urmp_sheet_scroll(name, detail)["adj"]
+
+    def _urmp_scroll_rows(name, detail, rows):
+        state = _urmp_sheet_scroll(name, detail)
+        state["total"] = len(rows)
+        if state["total"] > state["limit"] and not state["adj"].range:
+            state["adj"].range = 1
+        return rows[:state["limit"]]
+
+    class _URMPTextWrites(python_object):
+        """Compact write references, only read when the story page opens."""
+
+        def __init__(self, cursor):
+            self.cursor = cursor
+            self.rows = python_list()
+            self.seen = _URMPSeen()
+            self.has_menu = False
+
+        def append(self, write):
+            status = _urmp_status(write.label, write.file, write.line, None, self.cursor.cur, self.seen)
+            menu = write.menu
+            self.has_menu = self.has_menu or menu is not None
+            self.rows.append((write.file or "", write.line, write.scene, status, menu,
+                              write.option, write.op, write.value, _urm_value_ok(write)))
+
+    def _urmp_text_story(cursor):
+        writes = _URMPTextWrites(cursor)
+        for _step in _urmp_read_writes(cursor.index, cursor.name, writes, with_source=False):
+            yield
+        mass = ()
+        if writes.has_menu:
+            for step in _urmp_read_mass_labels(cursor.index):
+                if step is None:
+                    yield
+                else:
+                    mass = step
+        writes.rows.sort(key=lambda row: (row[0], row[1]))
+        played, ahead = python_list(), python_list()
+        for _file, _line, scene, status, menu, option, op, value, ok in writes.rows:
+            yield
+            if menu is not None and (scene in mass or cursor.name.lower() in (u"%s" % (option,)).lower()):
+                continue
+            if status in _URM_AHEAD:
+                ahead.append(("ahead", option, op, value, ok))
+            elif status in _URM_BEHIND and (menu is None or writes.seen.picked(menu, option) is True):
+                played.append(("played" if menu is None else "picked", option, op, value, ok))
+        played.append(None)
+        played.extend(ahead)
+        cursor.story = played
+
+    def _urmp_text_rung(cursor, group):
+        rows, budget, seen = python_list(), python_list((_URMP_NODE_BUDGET,)), _URMPSeen()
+        locations = python_dict()
+        for site, _op, _value in cursor.index.reads.get(cursor.name) or ():
+            yield
+            if _urmp_text_words(_value) != group.words:
+                continue
+            lines = locations.get(site[0])
+            if lines is None:
+                lines = python_set()
+                locations[site[0]] = lines
+            if site[1] in lines:
+                continue
+            lines.add(site[1])
+            node = cursor.index.nodes[site[2]]
+            for slot, (cond, _block) in enumerate(node.entries):
+                if not cond or not cursor.simple.match(cond):
+                    continue
+                if not any(kind == "cmp" and a == cursor.name and _urmp_text_words(literal) == group.words
+                           for kind, a, _op, literal in cursor.index._condition(cond)):
+                    continue
+                row = _urmp_if_row(cursor.index, node, slot)
+                row.summary = _urmp_summary(row.block, budget)
+                row.status = _urmp_status(row.label, row.file, row.line, row.summary.first_node, cursor.cur, seen)
+                row.weight = _urmp_weight(row.summary, cursor.index, budget)
+                rows.append(row)
+        yield _urmp_rung(group.words, group.value, None, rows, cursor.name, _urmp_value(cursor.name))
+
+    def _urmp_text_page(name, panel, index, source, windowed):
+        cursor = panel.text_cursor
+        if not 0 <= index < len(cursor.rows):
+            return None
+        group = cursor.rows[index]
+        if cursor.detail_key != index or cursor.detail is None:
+            pending = _urmp_bucket("pending")
+            if (pending.get("text story") != (cursor, index)
+                    or _urm_work_state("variable panel story") not in ("waiting", "running")):
+                pending["text story"] = (cursor, index)
+
+                def work():
+                    if cursor.story is None:
+                        for _step in _urmp_text_story(cursor):
+                            yield
+                    for result in _urmp_text_rung(cursor, group):
+                        if result is not None:
+                            cursor.detail_key, cursor.detail = index, result
+                            yield _URMWorkDone()
+                            return
+                        yield
+
+                _urm_work_slices("variable panel story", work, _urmp_panel_repaint, first=True)
+            return (group.words, u"Reading story checks\u2026", None, None, (), None)
+        rung = cursor.detail
+        exact = _urmp_page_check(panel, _urmp_selected_check(panel, source), index)
+        title, lines = (exact.summary.first, exact.weight) if exact is not None else (rung.title, rung.lines)
+        story = _urmp_scroll_rows(name, True, cursor.story) if windowed else cursor.story
+        steps = python_list()
+        for entry in story:
+            if entry is None:
+                steps.append(("here", urmi_value_words(_urmp_value(name)), ()))
+            else:
+                status, option, op, value, ok = entry
+                words = u'"%s"' % _urmp_plain(option, 50) if option is not None else u"The game itself"
+                steps.append((status, words, (_urmp_chip_value(op, value, ok),)))
+        return (rung.words, title, urmi_lines_words(lines) if lines else None, None, steps,
+                urmi_needs_words(rung) if len(story) == len(cursor.story) else None)
+
+    def urmi_page(name, source=None, windowed=False):
         """The story line page of the rung the sheet is turned to: (its
         words, its title, how much it plays, (reach words, tone) or None,
         [(status, words, [(chip words, tone)])], the check or None), or
         None."""
 
-        p = urm_panel(name)
-        g = urmi_rung(p, urmi_ui(("rung", name)))
+        index = urmi_ui(("rung", name))
+        if index is None:
+            return None
+        p = urm_panel(name, defer=True)
+        if getattr(p, "text_cursor", None) is not None:
+            return _urmp_text_page(name, p, index, source, windowed)
+        g = urmi_rung(p, index)
         if g is None:
             return None
+        exact = _urmp_page_check(p, _urmp_selected_check(p, source), index)
+        title = exact.summary.first if exact is not None else g.title
+        lines = exact.weight if exact is not None else g.lines
         reach = urmi_reach_words(g)
         steps = python_list()
-        for st in p.win_story:
+        story = _urmp_scroll_rows(name, True, p.win_story) if windowed else p.win_story
+        tail = len(story) == len(p.win_story)
+        for st in story:
             if st.status == "here":
                 steps.append(("here", urmi_value_words(st.now, p.mode == "bool" and "bool" or None), python_list()))
             else:
                 steps.append((st.status, st.words, python_list(st.chips)))
-        return (g.words, g.title, urmi_lines_words(g.lines) if g.lines else None,
+        return (g.words, title, urmi_lines_words(lines) if lines else None,
                 (reach, g.reach) if reach else None, steps,
-                urmi_needs_words(g) if g.checks else None)
+                urmi_needs_words(g) if g.checks and tail else None)
 
     # ---- the title bar's lists: our own (01_urm_door), with or without URM
 
@@ -1072,8 +1499,55 @@
         """Open Code above the sheet and keep its rung open underneath."""
 
         urmi_ui_set(("more", name), False)
+        code, marked = code if isinstance(code, tuple) else (code, ())
         # The variable and flag dialogs both sit at 1060 on this layer.
-        urmk_code_show(code, urmi_sheet_title(name), zorder=1061)
+        urmk_code_show(code, urmi_sheet_title(name), marked=marked, zorder=1061)
+
+    def urmi_source_more(name, source, flag=False):
+        """The clicked check owns its Code and verified scene offer."""
+        index = urmi_ui(("rung", name))
+        items = python_list()
+        sourced = source and source[0] in ("check", "option", "projected")
+        panel = urm_panel(name, defer=True) if sourced or index is not None else None
+        if sourced:
+            selected = _urmp_selected_check(panel, source)
+            row = _urmp_page_check(panel, selected, index)
+            # Only a verified origin on a different rung gives way to its page.
+            if row is not None or selected is None:
+                if row is not None:
+                    items.append(("code", _urmp_exact_code(row)))
+                    offer = _urmp_replay_offer(row.label, row.summary.first)
+                    if offer is not None:
+                        items.append(("replay", offer))
+                if urmi_deletable(name, flag):
+                    items.append(("delete", None))
+                return items
+        rung = None
+        if index is not None:
+            cursor = getattr(panel, "text_cursor", None)
+            rung = cursor.detail if cursor is not None and cursor.detail_key == index else urmi_rung(panel, index)
+        for kind, detail in urmi_more_items(rung, urmi_deletable(name, flag)):
+            if kind == "code":
+                row = rung.big
+                detail = _urmp_exact_code(row) if row.source else (detail, ((0, 1),))
+            items.append((kind, detail))
+        return items
+
+    def _urmp_exact_code(row):
+        if row.kind == "option":
+            return (_urmp_code(row), ((1, 2),))
+        lines = python_list()
+        marked = ()
+        for at, (cond, block) in enumerate(row.node.entries):
+            if _urmsg_is_else(cond):
+                lines.append(u"else:")
+            else:
+                lines.append(u"%s %s:" % (u"elif" if at else u"if", cond))
+            if at == row.source[4]:
+                marked = ((len(lines) - 1, len(lines)),)
+            for child in (block or ())[:3]:
+                _urmp_stmt_code(child, 1, lines, len(lines) + 4)
+        return (u"\n".join(lines), marked)
 
     def urmi_rung_replay(g):
         """A scene that can start without supplying label arguments."""

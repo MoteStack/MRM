@@ -1618,7 +1618,8 @@ init 999 python:
         _urmcp_rows_top()
         if tab == "alerts":
             _urmcp_alert_top()
-        if st.result is None:
+        # Navigation never has to finish a catalogue or translation read.
+        if st.result is None and not (st.reading or st.language_reading):
             _urmcp_run()
         renpy.restart_interaction()
 
@@ -1699,7 +1700,7 @@ init 999 python:
         return bool(_urm_value_viewable())
 
     def urmcp_open_sheet(path):
-        _urm_value_view(path, None)
+        _urm_value_view(path, None, ("search",))
         return None
 
     def urmcp_alert_rows():
@@ -2200,21 +2201,19 @@ init 999 python:
                     words = urm_goal(path, op, literal) or (u"needs %s" % (_urm_number(target),))
                     return (words + (u" near %s" % scene if scene else u""), "loss")
                 if met:
-                    scene = _urmcp_where(index, met[-1][1])
-                    return ((u"opens a scene near %s" % scene) if scene else u"passes its check", "gain")
+                    return (u"Meets a requirement", "gain")
             if kind == "bool" and switches:
                 site, op = switches[0]
                 scene = _urmcp_where(index, site)
                 wanted = op == "truthy"
                 if bool(value) == wanted:
-                    return ((u"opens a scene near %s" % scene) if scene else u"passes its check", "gain")
+                    return (u"Meets a requirement", "gain")
                 return (u"needs %s%s" % (u"true" if wanted else u"false",
                                         u" near %s" % scene if scene else u""), "loss")
             if kind == "text" and goals:
                 for site, op, literal in goals:
                     if op == "==" and literal == value:
-                        scene = _urmcp_where(index, site)
-                        return ((u"opens a scene near %s" % scene) if scene else u"passes its check", "gain")
+                        return (u"Meets a requirement", "gain")
             site = (goals[0][0] if goals else switches[0][0] if switches else others[0] if others else None)
             scene = _urmcp_where(index, site) if site is not None else None
             return ((u"checked near %s" % scene) if scene else u"checked by the story", "plain")
@@ -2324,8 +2323,10 @@ init 999 python:
             scene = _urmcp_where(index, record[0])
             if scene and scene not in changed:
                 changed.append(scene)
+                if len(changed) == 3:
+                    break
         if changed:
-            parts.append(u"Changed near %s." % u", ".join(changed[:3]))
+            parts.append(u"Changed near %s." % u", ".join(changed))
         if not parts:
             note = urmcp_note(path)
             if note is not None:
@@ -2439,10 +2440,7 @@ init 999 python:
         """(owner words, the name) of a row: mc \u203a stats \u203a, luck."""
 
         owners = u" \u203a ".join(entry.owners)
-        leaf = entry.leaf.replace(u"_", u" ")
-        if not entry.owners:
-            leaf = leaf[:1].upper() + leaf[1:]
-        return owners, leaf
+        return owners, entry.leaf
 
     def urmcp_value(path):
         """(kind, words) of a value as it is now."""
@@ -2899,16 +2897,8 @@ init 999 python:
         return st.result.engine[0].path
 
     def urmcp_title(path):
-        """mc: money"""
-
-        st = _urmcp_state()
-        entry = st.by_path.get(path)
-        if entry is None:
-            owners, leaf = _urmcp_split(path)
-            return u"%s: %s" % (u" ".join(owners), leaf) if owners else leaf.replace(u"_", u" ")
-        if entry.owners:
-            return u"%s: %s" % (u" ".join(entry.owners), entry.leaf)
-        return entry.leaf.replace(u"_", u" ")
+        """The raw variable name including its owner."""
+        return _urmm_pretty(path)
 
     def urmcp_since_words():
         """[(key, words, there)] of the moments "changed since" can use."""

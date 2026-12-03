@@ -599,29 +599,46 @@ init 999 python:
     # any other asks through here (the corner card's chips, the user's 4a)
     # and never names that feature.
 
-    def _urm_value_viewer_add(open):
+    def _urm_value_viewer_add(open, with_source=False):
         """open(name, beside): show the value `name` (an expression the
         read-only evaluator reads); beside: (left, right) of what asked, in
         pixels, or None."""
         _urm_offers().viewer = open
+        _urm_offers().viewer_source = with_source
 
     def _urm_value_viewable():
         """Whether anything can show a value."""
         return getattr(_urm_offers(), "viewer", None) is not None
 
-    def _urm_value_view(name, beside=None):
+    def _urm_value_view(name, beside=None, source=None):
         """Show the value `name` beside (left, right). False when nothing
         can show values or showing it failed (said once in the log)."""
         open = getattr(_urm_offers(), "viewer", None)
         if open is None:
             return False
         try:
-            open(name, beside)
+            if source is None or not getattr(_urm_offers(), "viewer_source", False):
+                open(name, beside)
+            else:
+                open(name, beside, source)
         except Exception as error:
             _urm_offer_failed("value viewer", name, error)
             return False
         renpy.restart_interaction()
         return True
+
+    def _urm_value_source(kind, node, slot, words, uncertain=False):
+        """Save-safe identity of the selected check arm or assignment."""
+        key = getattr(node, "name", None)
+        if isinstance(key, (str, type(u""), tuple)):
+            source = (kind, key, getattr(node, "filename", None),
+                      getattr(node, "linenumber", None), slot, u"%s" % (words,))
+            return _urm_source_time(source, uncertain)
+        return None
+
+    def _urm_source_time(source, uncertain):
+        """Keep the exact place even when the source cannot prove its outcome."""
+        return ("projected", source) if uncertain and source is not None else source
 
     # One feature owns native scene playback. Other entry points ask for an
     # offer for an indexed label and open the captured offer on demand.

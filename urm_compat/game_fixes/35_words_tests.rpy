@@ -970,6 +970,13 @@
     def _urmn_token(role, words, operand=None):
         return role, _urm_player_text(words), operand
 
+    def _urmn_source_tokens(tokens, source):
+        """Carry an exact source through the word link without changing it."""
+        if source is None:
+            return tokens
+        return tuple((role, words, (operand, source) if role == "variable" and operand else operand)
+                     for role, words, operand in tokens)
+
     def _urmn_name(node):
         if isinstance(node, _urm_ast.Name):
             return _urmsg_name(node)
