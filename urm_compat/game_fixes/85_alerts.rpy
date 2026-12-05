@@ -161,7 +161,7 @@ init 999 python:
             try:
                 watched = _urmal_watched(self)
                 menu = isinstance(self, renpy.ast.Menu)
-                forced = watched and not menu and any(
+                forced = watched and not menu and _urm_builtins.any(
                     node is self for node, _arm in _urm_take_state().pending)
             except Exception:
                 watched = None

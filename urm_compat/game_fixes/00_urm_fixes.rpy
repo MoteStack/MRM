@@ -2,6 +2,12 @@
 
 init 998 python:
 
+    # Game store names can shadow Python's builtin functions (including all/any).
+    try:
+        import builtins as _urm_builtins
+    except ImportError:
+        import __builtin__ as _urm_builtins
+
     # A save can refer to classes held by old screens, even after removing
     # the mod that defined them. Keep that pickle data under its old name.
     # The module is registered for unpickling only, outside the game store.
@@ -55,7 +61,7 @@ init 998 python:
     _urm_nonchoice_surfaces = python_list()
 
     def _urm_is_nonchoice_surface(candidate):
-        return any(owned is candidate for owned in _urm_nonchoice_surfaces)
+        return _urm_builtins.any(owned is candidate for owned in _urm_nonchoice_surfaces)
 
     if _urm_own_layer not in renpy.config.layers:
         renpy.config.layers.append(_urm_own_layer)

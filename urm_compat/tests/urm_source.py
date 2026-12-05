@@ -422,6 +422,8 @@ def worker(ns, path=None, text=None):
     has one: the kit, the graph and later pieces hand it their slow work.
     Without the doorway, its memory is a stand-in."""
 
+    # Extracted blocks skip Ren'Py's early init, which binds the builtin module.
+    ns.setdefault("_urm_builtins", native_builtins())
     if not [c for c in chunks(path, text) if "def _urm_work_tick" in c]:
         return
     if "_urm_kept" not in ns:
@@ -442,6 +444,10 @@ def worker(ns, path=None, text=None):
         del ns["config"]
     else:
         ns["config"] = was
+
+
+def native_builtins():
+    return __import__("__builtin__" if sys.version_info[0] == 2 else "builtins")
 
 
 def top_defs(code, names):

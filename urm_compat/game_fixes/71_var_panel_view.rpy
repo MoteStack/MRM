@@ -241,7 +241,7 @@
         _urm_work_slices("variable panel index", work, _urmp_panel_repaint)
 
     def urmi_panel_busy():
-        return any(_urm_work_state(job) in ("waiting", "running")
+        return _urm_builtins.any(_urm_work_state(job) in ("waiting", "running")
                    for job in ("variable panel", "variable panel index", "variable panel text rows",
                                "variable panel story"))
 
@@ -345,13 +345,13 @@
             for r in rows:
                 yield
                 _t, mine, _o = _urmp_atoms(r.cond, name)
-                on = all(_urmp_ev(a, name, on_value) is True for a in mine) if mine else False
-                off = all(_urmp_ev(a, name, off_value) is True for a in mine) if mine else False
+                on = _urm_builtins.all(_urmp_ev(a, name, on_value) is True for a in mine) if mine else False
+                off = _urm_builtins.all(_urmp_ev(a, name, off_value) is True for a in mine) if mine else False
                 r.side = None if on == off else ("on" if on else "off")
 
         # --- who sets it --------------------------------------------------
         mass = python_set()
-        if any(write.menu is not None for write in writes):
+        if _urm_builtins.any(write.menu is not None for write in writes):
             for step in _urmp_read_mass_labels(index):
                 if step is None:
                     yield

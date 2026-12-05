@@ -2036,7 +2036,7 @@ ABSENT_PROBE = u'''init 1999 python:
                 kinds = [c[0] for c in cards]
                 if "choices" not in kinds:
                     problems.append("no choices card at a menu: %r" % (kinds,))
-                words = drawn("urm_corner", _urmi_layer, {"_urmcAt": ("choices", 0)})
+                words = drawn("urm_corner", _urmi_layer, {})
                 if u"Take" in words:
                     problems.append("the choices card offers Take without a rendered native button: %r" % (words[:12],))
                 if u"Story" not in words:
@@ -2045,16 +2045,24 @@ ABSENT_PROBE = u'''init 1999 python:
                 ways = []
                 for n in [n for n in _urmi_all_stmts() if "prop_script" in n.filename][:600]:
                     ctx.current = n.name
-                    if _urm_chain():
+                    if _urmsg_kind(n) == _URMSG_K_SAY and _urm_chain():
                         ways = [c for c in urm_corner_view() if c[0] == "paths"]
                         if ways:
                             break
                 if not ways:
                     problems.append("no path card before any check of the story")
-                words = drawn("urm_corner", _urmi_layer, {"_urmcAt": ("paths", 0)})
-                if u"Take" not in words or u"Story" not in words:
-                    problems.append("the path card: %r" % (words[:12],))
-                urm_corner_take("paths", 0)
+                words = drawn("urm_corner", _urmi_layer, {})
+                if u"Take" in words or u"Story" not in words:
+                    problems.append("the path card outside dialogue: %r" % (words[:12],))
+
+                def take_current_line(**_kwargs):
+                    words = drawn("urm_corner", _urmi_layer, {})
+                    if u"Take" not in words or u"Story" not in words:
+                        problems.append("the path card at rest during dialogue: %r" % (words[:12],))
+                    return urm_corner_take("paths", 0, _urmn_take_check_key())
+
+                if _urm_take_interaction(take_current_line)(mouse="say") is not True:
+                    problems.append("Take did not advance its current dialogue interaction")
                 pending = list(_urm_take_state().pending)
                 if not pending:
                     problems.append("Take on the way was not remembered")
@@ -2065,6 +2073,7 @@ ABSENT_PROBE = u'''init 1999 python:
                         problems.append("Take did not reach that arm")
                 if _urm_take_state().pending:
                     problems.append("Take was still pending after the check ran")
+                _urm_take_loaded()
                 drawn("urmh_button", _urmi_layer, {})
                 index = _URMIndex()
                 index.build(_urmi_all_stmts(), 0, None)

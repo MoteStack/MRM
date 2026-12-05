@@ -260,21 +260,13 @@ init 999 python:
     # block, at the end of 61_now_values). Loading a save forgets what was
     # not reached yet.
 
-    def _urm_take_choice(index):
-        """Pick choice `index` (into the menu's items) of the menu on screen."""
-
-        menu = _urm_menu_here()
-        if menu is None or not (0 <= index < len(menu.items)):
-            renpy.notify("MRM: that choice is no longer on screen")
-            return None
-        renpy.game.log.rollback_is_fixed = False
-        return renpy.ui.ChoiceReturn(menu.items[index][0], index)()
-
     def _urm_take_way(spec, words=None):
         """Take these ways when the game gets there: spec is
         [(if-statement, arm or -1)], in the order the game runs them."""
 
-        _urm_take_state().pending = python_list(spec)
+        state = _urm_take_state()
+        state.owner = None
+        state.pending = python_list(spec)
         renpy.notify(words or "MRM: that way will be taken when the game gets there")
         renpy.restart_interaction()
 

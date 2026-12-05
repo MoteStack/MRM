@@ -86,7 +86,7 @@ init 999 python:
         name = f.replace("\\", "/").lower()
         if name.startswith("urmplus/"):
             return True     # the screen kit has its own fonts
-        return any(word in name for word in _URMFT_KEEP)
+        return _urm_builtins.any(word in name for word in _URMFT_KEEP)
 
     def _urmft_map(key, f):
         """What font `f` becomes with option `key` (None: unchanged)."""

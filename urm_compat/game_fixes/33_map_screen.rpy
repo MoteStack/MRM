@@ -438,7 +438,7 @@
         """Walk the menu's effects a step at a time."""
 
         blocks = [_urm_choice_nodes(c) for c in choices]
-        if not blocks or any(b is None for b in blocks):
+        if not blocks or _urm_builtins.any(b is None for b in blocks):
             yield _URMSGDone(None)
             return
 

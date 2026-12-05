@@ -492,7 +492,7 @@
             return python_list(), False
         lo = min(vals + [0])
         hi = max(vals)
-        if all(_urmp_whole(v) for v in vals):
+        if _urm_builtins.all(_urmp_whole(v) for v in vals):
             hi = hi + max(1, (hi - lo) // 4)
             if hi - lo + 1 <= URMK_SHEET_LADDER[3]:
                 return python_list(range(lo, hi + 1)), True
@@ -613,7 +613,7 @@
             rungs = at.get(i) or ()
             if rungs:
                 gs = [p.win_rungs[j] for j in rungs]
-                ahead = any(g.ahead for g in gs)
+                ahead = _urm_builtins.any(g.ahead for g in gs)
                 tone = gs[0].reach if ahead else None
                 words = u" \u00b7 ".join(urmi_needs_words(g) if quiet else urmi_rung_words(p, g) for g in gs)
                 status = None
@@ -1263,7 +1263,7 @@
             for slot, (cond, _block) in enumerate(node.entries):
                 if not cond or not cursor.simple.match(cond):
                     continue
-                if not any(kind == "cmp" and a == cursor.name and _urmp_text_words(literal) == group.words
+                if not _urm_builtins.any(kind == "cmp" and a == cursor.name and _urmp_text_words(literal) == group.words
                            for kind, a, _op, literal in cursor.index._condition(cond)):
                     continue
                 row = _urmp_if_row(cursor.index, node, slot)
@@ -1572,9 +1572,9 @@
         params = signature.parameters
         # Older Ren'Py keeps (name, default) pairs.
         if not hasattr(params, "values"):
-            required = any(default is None for _name, default in params)
+            required = _urm_builtins.any(default is None for _name, default in params)
         else:
-            required = any(p.default is None and p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD)
+            required = _urm_builtins.any(p.default is None and p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD)
                            for p in params.values())
         return None if required else label
 

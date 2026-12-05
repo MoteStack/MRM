@@ -781,11 +781,6 @@
     import inspect as _urmsg_inspect
     import types as _urmsg_types
     import warnings as _urmsg_warnings
-    try:
-        import builtins as _urmsg_builtins_mod
-    except ImportError:
-        import __builtin__ as _urmsg_builtins_mod
-
     # Methods of lists, dicts and sets that change what they are called on.
     _URMSG_CHANGERS = frozenset((
         "append", "extend", "insert", "remove", "pop", "popitem", "clear",
@@ -1124,7 +1119,7 @@
             if func.id not in store:
                 # A builtin; or a name the store does not have, which a
                 # running story could not call either.
-                return ("other",) if hasattr(_urmsg_builtins_mod, func.id) else ("missing",)
+                return ("other",) if hasattr(_urm_builtins, func.id) else ("missing",)
             obj = store.get(func.id)
             fn = _urmsg_game_fn(obj)
             if fn is not None:
@@ -1267,7 +1262,7 @@
                 if name in env:
                     said.append(env[name])
                 first = said[0]
-                out[name] = first if all(one == first for one in said) else _URMSG_ANY
+                out[name] = first if _urm_builtins.all(one == first for one in said) else _URMSG_ANY
         return out
 
     def _urmsg_fn_effects(fn, pos, named, depth, seen, writes):
@@ -1321,7 +1316,7 @@
         def write(target, inplace=False):
             kind = _urmsg_kind_of(target)
             if kind in ("Tuple", "List"):
-                return all(write(one) for one in target.elts)
+                return _urm_builtins.all(write(one) for one in target.elts)
             if kind == "Starred":
                 return write(target.value)
             if kind == "Name":
@@ -1350,7 +1345,7 @@
         for node in nodes:
             kind = _urmsg_kind_of(node)
             if kind in ("Assign", "Delete"):
-                if not all(write(target) for target in node.targets):
+                if not _urm_builtins.all(write(target) for target in node.targets):
                     return False
             elif kind == "AugAssign":
                 if not write(node.target, True):
@@ -2043,7 +2038,7 @@
                 for i, (keys, value, where_env, where_names) in enumerate(r.worked):
                     if i in used:
                         continue
-                    if any(key in r.out for key in keys):
+                    if _urm_builtins.any(key in r.out for key in keys):
                         used.add(i)
                         grew = True
                         _urmsg_reads_of(value, where_env, where_names, 0, r)
@@ -2099,7 +2094,7 @@
                 checked = _urmsg_checked()
                 writes = _urmsg_line_effects(line)
                 if checked is not None and checked != _URMSG_ANY and writes is not None:
-                    hit = not any(key in checked for wrote in writes
+                    hit = not _urm_builtins.any(key in checked for wrote in writes
                                   for key in _urmsg_keys(wrote))
         except Exception:
             hit = False

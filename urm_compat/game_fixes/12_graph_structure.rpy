@@ -222,8 +222,8 @@
                 return True
         if k == _URMSG_K_IF and depth < _URMSG_MAX_DEPTH:
             entries = getattr(last, "entries", None) or ()
-            if (any(_urmsg_is_else(cond) for cond, _inner in entries)
-                    and all(_urmsg_block_leaves(inner, depth + 1) is True
+            if (_urm_builtins.any(_urmsg_is_else(cond) for cond, _inner in entries)
+                    and _urm_builtins.all(_urmsg_block_leaves(inner, depth + 1) is True
                             for _cond, inner in entries)):
                 return True
         return None if _urmsg_may_leave(block, depth) else False
@@ -305,9 +305,9 @@
                 return False
             if not closed:
                 ends = tuple(ends) + (False,)     # it may fall through
-            if all(e is False for e in ends):
+            if _urm_builtins.all(e is False for e in ends):
                 return reach
-            if all(e is True for e in ends):
+            if _urm_builtins.all(e is True for e in ends):
                 return False
             return None
 
@@ -324,7 +324,7 @@
                 if way is not None:
                     written |= way[2]
             reads = way[4] if way is not None else ()
-            told = _URMSG_ALL not in written and not any(key in written for key in reads)
+            told = _URMSG_ALL not in written and not _urm_builtins.any(key in written for key in reads)
 
             if kind == "gate":
                 number += 1
@@ -1856,7 +1856,7 @@
             if name == "ui.interact" and target is not None:
                 return _urmsg_ui_choice(node, target)
             if target is None and (name == "ui.interact" or (
-                    name == "renpy.pause" and any(
+                    name == "renpy.pause" and _urm_builtins.any(
                         kw.arg == "hard" and _urmsg_word(kw.value) == (True, True)
                         for kw in (call.keywords or ())))):
                 return _urmsg_shown_choice(node)
@@ -1954,7 +1954,7 @@
             return None
         chain = None
         for top in tree.body:
-            holds = any(one in jumps for one in _urmsg_inside((top,)))
+            holds = _urm_builtins.any(one in jumps for one in _urmsg_inside((top,)))
             if not holds:
                 continue
             if chain is not None or _urmsg_kind_of(top) != "If":
@@ -2204,7 +2204,7 @@
             call = top.value
         elif kind in ("Assign", "AugAssign"):
             call = top.value
-            if not any(_urmsg_kind_of(one) == "Call" for one in _urmsg_pyast.walk(call)):
+            if not _urm_builtins.any(_urmsg_kind_of(one) == "Call" for one in _urmsg_pyast.walk(call)):
                 # An assignment puts nothing up.
                 return ()
         name = _urmsg_call_name(call) if call is not None else None
@@ -2393,7 +2393,7 @@
             body.reverse()
             for top in body:
                 kind = _urmsg_kind_of(top)
-                if kind in ("Assign", "AugAssign") and not any(
+                if kind in ("Assign", "AugAssign") and not _urm_builtins.any(
                         _urmsg_kind_of(one) == "Call" for one in _urmsg_pyast.walk(top.value)):
                     continue
                 call = top.value if kind == "Expr" else None
@@ -2736,7 +2736,7 @@
             out.append(choice.after)
         kept = python_list()
         for one in out:
-            if all(one is not other for other in kept):
+            if _urm_builtins.all(one is not other for other in kept):
                 kept.append(one)
         return tuple(kept)
 
@@ -2909,7 +2909,7 @@
                 one.end = _urmsg_apart_end(table, origin, flow, bool(top and not sites))
             ways.append(one)
         met = sum(1 for one in ways if one.end == "meet")
-        if meet is not None and (met < 2 or any(one.end is None for one in ways)):
+        if meet is not None and (met < 2 or _urm_builtins.any(one.end is None for one in ways)):
             # Two or more must meet there, and every other way must be
             # told: a way that cannot be told may meet them later.
             meet = None
@@ -3084,7 +3084,7 @@
                 return None
             name = one[0]
             for value in one[1]:
-                if any(value == other and type(value) is type(other) for other in seen):
+                if _urm_builtins.any(value == other and type(value) is type(other) for other in seen):
                     return None
                 if isinstance(value, _urmsg_texts) and _urmsg_lookup(value) is not None:
                     return None
@@ -3096,10 +3096,10 @@
             return None
         return _URMSGVersions(name, values)
 
-    _URMSG_VERSION_VALUES = (_urmsg_builtins_mod.bool, _urmsg_builtins_mod.int,
-                             _urmsg_builtins_mod.float) + tuple(_urmsg_texts)
-    _URMSG_VERSION_MANY = (_urmsg_builtins_mod.tuple, _urmsg_builtins_mod.list,
-                           _urmsg_builtins_mod.set, _urmsg_builtins_mod.frozenset)
+    _URMSG_VERSION_VALUES = (_urm_builtins.bool, _urm_builtins.int,
+                             _urm_builtins.float) + tuple(_urmsg_texts)
+    _URMSG_VERSION_MANY = (_urm_builtins.tuple, _urm_builtins.list,
+                           _urm_builtins.set, _urm_builtins.frozenset)
 
     def _urmsg_version_test(test):
         """(name, values) for a test of one store name against literals, or
@@ -3951,7 +3951,7 @@
                     for way in choice.ways:
                         if way.go == "visit" and way.label:
                             target = _urmsg_lookup(way.label)
-                            if target is not None and all(one is not target for one in nxt):
+                            if target is not None and _urm_builtins.all(one is not target for one in nxt):
                                 call(i, target)
                 elif k == _URMSG_K_JUMP or k == _URMSG_K_CALL or k == _URMSG_K_PY:
                     fact = _urmsg_fact(node)
@@ -3959,7 +3959,7 @@
                         u"call" if k == _URMSG_K_CALL else fact.via)
                     if via is not None and fact.target is None:
                         t.unread[i] = u"a jump to a label that is not there"
-                    elif via == u"call" and all(one is not fact.target for one in nxt):
+                    elif via == u"call" and _urm_builtins.all(one is not fact.target for one in nxt):
                         call(i, fact.target)
             row = python_list()
             for one in nxt:
@@ -4076,7 +4076,7 @@
             mark = bytearray(n)
             todo = python_list()
             for i in t.names:
-                if t.names[i][1] == name and not any(p[0] == k for p in t.pre.get(i, ())):
+                if t.names[i][1] == name and not _urm_builtins.any(p[0] == k for p in t.pre.get(i, ())):
                     mark[i] = 1
                     todo.append(i)
             while todo:
@@ -4086,7 +4086,7 @@
                 for p in preds[w]:
                     if mark[p]:
                         continue
-                    if any(q[0] == k for q in t.pre.get(p, ())) or any(
+                    if _urm_builtins.any(q[0] == k for q in t.pre.get(p, ())) or _urm_builtins.any(
                             q[0] == k for q in t.post.get(p, ())):
                         continue
                     mark[p] = 1
@@ -4725,7 +4725,7 @@
         # past it can come back: a region that reaches an unread spot with
         # ways that cannot be told, or one whose candidates reach back to
         # it, is not read in full either.
-        if any(anywhere):
+        if _urm_builtins.any(anywhere):
             for _step in spread_back(anywhere, False):
                 yield
             c = 0

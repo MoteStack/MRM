@@ -522,9 +522,9 @@ init 999 python:
             config.overlay_functions.append(_urmpin_overlay)
             _urm_nonchoice_surfaces.append(_urmpin_overlay)
             _urm_nonchoice_surfaces.append(_urmpin_view)
-        if not any(getattr(c, "_urmpin", False) for c in config.fast_skipping_callbacks):
+        if not _urm_builtins.any(getattr(c, "_urmpin", False) for c in config.fast_skipping_callbacks):
             config.fast_skipping_callbacks.append(_urmpin_fast_skipping)
-        if not any(getattr(c, "_urmpin", False) for c in config.all_character_callbacks):
+        if not _urm_builtins.any(getattr(c, "_urmpin", False) for c in config.all_character_callbacks):
             config.all_character_callbacks.append(_urmpin_said)
     except Exception as error:
         print("MRM: clickable spots are not pinned (%s)" % (error,))

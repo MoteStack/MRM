@@ -1172,14 +1172,14 @@ init 999 python:
             return 2 if ask.norm in words else None
         if leaf == ask.norm or words == ask.norm:
             return 0
-        if all(token in words for token in ask.tokens):
+        if _urm_builtins.all(token in words for token in ask.tokens):
             return 1 if leaf.startswith(ask.tokens[-1]) else 2
         parts = words.split()
         for token in ask.tokens:
             if token in words:
                 continue
             near = ask.near(token)
-            if not near or not any(part in near for part in parts):
+            if not near or not _urm_builtins.any(part in near for part in parts):
                 return None
         return 4
 
@@ -1203,13 +1203,13 @@ init 999 python:
             return 0
         if ask.quoted or not ask.tokens:
             return None
-        if all(token in line.low for token in ask.tokens):
+        if _urm_builtins.all(token in line.low for token in ask.tokens):
             return 2
         for token in ask.tokens:
             if token in line.low:
                 continue
             near = ask.near(token)
-            if not near or not any(word in line.low for word in near):
+            if not near or not _urm_builtins.any(word in line.low for word in near):
                 return None
         return 4
 
@@ -1352,7 +1352,7 @@ init 999 python:
 
             labels = python_list()
             for label, words in _urmcp_labels():
-                if ask.tokens and all(token in words for token in ask.tokens):
+                if ask.tokens and _urm_builtins.all(token in words for token in ask.tokens):
                     labels.append((0 if words == ask.norm else 2, len(label), label))
             labels.sort()
             out.labels = python_list(item[2] for item in labels)
@@ -1360,7 +1360,7 @@ init 999 python:
             index = _urmi_index()
             if index is not None and index.state == "ready":
                 for name, words in _urmcp_flags(index):
-                    if ask.tokens and all(token in words for token in ask.tokens):
+                    if ask.tokens and _urm_builtins.all(token in words for token in ask.tokens):
                         out.flags.append(name)
 
         if before is not None:
@@ -1955,7 +1955,7 @@ init 999 python:
             return "bool", low == u"true"
         if low == u"none":
             return "none", None
-        number = _urmc_num(raw) if any(c.isdigit() for c in raw) else None
+        number = _urmc_num(raw) if _urm_builtins.any(c.isdigit() for c in raw) else None
         if number is not None:
             return ("int" if isinstance(number, int) else "float"), number
         return "text", raw
@@ -2151,7 +2151,7 @@ init 999 python:
         for kind, key in parts[1:]:
             if kind == "a":
                 keys = python_list((("a", key),))
-        return any(key in checked for key in keys)
+        return _urm_builtins.any(key in checked for key in keys)
 
     def _urmcp_in_text(entry):
         """Is the name put into the dialogue ([name])?"""

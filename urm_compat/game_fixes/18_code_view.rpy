@@ -84,7 +84,7 @@ init 999 python:
         marked = marked or ()
         rows = python_list()
         for n, line in enumerate((code or u"").split(u"\n")):
-            on = any(first <= n < end for first, end in marked)
+            on = _urm_builtins.any(first <= n < end for first, end in marked)
             rows.append((n + 1, _urmk_code_line(line), on))
         return rows
 

@@ -104,7 +104,7 @@ init 999 python:
         while node is not None and not isinstance(node, renpy.ast.If):
             node = (node.block[0] if getattr(node, "block", None) else None) \
                 if isinstance(node, renpy.ast.Label) else getattr(node, "next", None)
-        return node is not None and any("_reload_slot" in cond for cond, _block in node.entries)
+        return node is not None and _urm_builtins.any("_reload_slot" in cond for cond, _block in node.entries)
 
     def _urmsv_starting():
         """A real start of the game: not the restart that Main Menu or the

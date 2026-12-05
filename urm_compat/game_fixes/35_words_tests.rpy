@@ -294,7 +294,7 @@
         if kind == "BoolOp" and len(node.values) <= 16:
             parts = tuple(_urmw_device_node(part, negative, depth + 1, nested=True)
                           for part in node.values)
-            if any(part is None for part in parts):
+            if _urm_builtins.any(part is None for part in parts):
                 return None
             both = (_urmsg_kind_of(node.op) == "And") != negative
             words = (u" and\u00a0" if both else u" or\u00a0").join(parts)
@@ -588,7 +588,7 @@
             if len(node.values) > 16:
                 return None
             parts = tuple(_urmw_corner_group(part, depth + 1) for part in node.values)
-            if any(part is None for part in parts):
+            if _urm_builtins.any(part is None for part in parts):
                 return None
             joiner = u" and\u00a0" if _urmsg_kind_of(node.op) == "And" else u" or\u00a0"
             words = joiner.join(parts)
@@ -646,7 +646,7 @@
             parts = text.split(joiner) if joiner else [text]
         if len(parts) > 4:
             return python_list()
-        if not with_value and len(parts) > 1 and any(p.count('"') % 2 or p.count("'") % 2 or p.count("(") != p.count(")") for p in parts):
+        if not with_value and len(parts) > 1 and _urm_builtins.any(p.count('"') % 2 or p.count("'") % 2 or p.count("(") != p.count(")") for p in parts):
             return python_list()
         out = python_list()
         for idx, part in enumerate(parts):
@@ -723,6 +723,9 @@
         return node
 
 
+    _URMN_NATIVE_MENU = getattr(getattr(renpy, "exports", None), "menu", None)
+    _URMN_NATIVE_DISPLAY_MENU = getattr(renpy, "display_menu", None)
+
     def _urmn_native_menu_name(menu):
         """The screen chosen by the native ADV presentation call."""
         args = getattr(getattr(menu, "arguments", None), "arguments", ())
@@ -757,12 +760,15 @@
             children = getattr(node, "children", None)
             return children[0] if children and len(children) == 1 else None
 
+        def box_property(key, expression):
+            known, value = _urmsg_literal(_urmp_parse(expression))
+            return known and ((key in ("xpos", "ypos", "spacing") and type(value) is int) or
+                              (key == "style_prefix" and type(value) in _urmsg_texts))
+
         box = only(ast)
         if (getattr(box, "displayable", None) is not renpy.display.layout.MultiBox
                 or box.default_keywords != {"layout": "vertical"} or box.positional
-                or any(key not in ("xpos", "ypos", "spacing") or
-                       type(_urmsg_literal(_urmp_parse(value))[1]) is not int
-                       for key, value in box.keyword)):
+                or not _urm_builtins.all(box_property(key, value) for key, value in box.keyword)):
             return None
         loop = only(box)
         if (type(loop).__name__ != "SLFor" or loop.expression != "items" or loop.keyword
@@ -787,7 +793,7 @@
             else:
                 return None
             excluded = tuple(_urmsg_literal(term)[1] for term in operands)
-            if any(type(value) not in _urmsg_texts for value in excluded):
+            if _urm_builtins.any(type(value) not in _urmsg_texts for value in excluded):
                 return None
             row = only(block)
         if (getattr(row, "displayable", None) is not renpy.ui._textbutton or
@@ -802,9 +808,22 @@
         presenter = _urmn_presenter(menu)
         return presenter is not None and not presenter[1]
 
-    def _urmn_filter_screen(menu):
+    def _urmn_availability_candidate(menu):
+        if (menu.set or renpy.exports.menu is not _URMN_NATIVE_MENU or
+                getattr(_URMN_NATIVE_MENU, "__module__", None) not in (
+                    "renpy.exports", "renpy.exports.menuexports") or
+                renpy.display_menu is not _URMN_NATIVE_DISPLAY_MENU or
+                getattr(_URMN_NATIVE_DISPLAY_MENU, "__module__", None) not in (
+                    "renpy.exports", "renpy.exports.menuexports") or
+                config.say_menu_text_filter or (config.menu_actions and config.menu_include_disabled)):
+            return ()
+        return tuple(i for i, (caption, cond, block) in enumerate(menu.items)
+                     if caption and block and not _urmsg_no_test(cond)
+                     and (not config.old_substitutions or u"%" not in caption))
+
+    def _urmn_filter_screen(menu, guarded=(), taking=False):
         presenter = _urmn_presenter(menu)
-        if presenter is None or not presenter[1]:
+        if presenter is None or not (presenter[1] or guarded or taking):
             return None
         name, excluded = presenter
         live = renpy.get_screen(name, layer=config.choice_layer)
@@ -831,15 +850,15 @@
         """Allow a single choice producer on the stock scene surfaces we understand."""
         if config.layer_clipping.get(live.layer):
             return False
-        if any(fn is not _skip_indicator and not _urm_is_nonchoice_surface(fn)
+        if _urm_builtins.any(fn is not _skip_indicator and not _urm_is_nonchoice_surface(fn)
                for fn in config.overlay_functions) or config.window_overlay_functions:
             return False
-        if any(type(d) is not renpy.display.behavior.Keymap and not _urm_is_nonchoice_surface(d)
+        if _urm_builtins.any(type(d) is not renpy.display.behavior.Keymap and not _urm_is_nonchoice_surface(d)
                and not _urmn_passive_picture(d)
                for d in config.underlay):
             return False
         for transforms in (scene.layer_at_list, getattr(scene, "camera_list", {})):
-            if any(at for _time, at in transforms.values()):
+            if _urm_builtins.any(at for _time, at in transforms.values()):
                 return False
         for layer, entries in scene.layers.items():
             for entry in entries:
@@ -855,30 +874,55 @@
         return True
 
     def _urmn_hidden(menu):
-        """A literal omission corroborated by the actual controls after rendering."""
-        spec = _urmn_filter_screen(menu)
+        """Literal presenter omissions shared with Story line."""
+        return _urmn_menu_absence(menu)[0]
+
+    def _urmn_menu_absence(menu, guarded=()):
+        """Separate a presenter's omissions from choices filtered by Menu."""
+        omitted, unavailable, _actions = _urmn_menu_controls(menu, guarded)
+        return omitted, unavailable
+
+    def _urmn_take_presenter(menu):
+        # Only a matching saved receipt can reach this path. The engine may
+        # add its own dismissal control during fixed rollback.
+        return _urmn_filter_screen(menu, taking=True) is not None
+
+    if "_urm_offers" in globals():
+        _urm_offers().take_menu = _urmn_take_presenter
+
+    def _urmn_menu_controls(menu, guarded, taking=False):
+        spec = _urmn_filter_screen(menu, guarded, taking)
         context = renpy.game.context()
         if spec is None or not _urmn_filter_scene(context.scene_lists, spec[0]):
-            return ()
+            return (), (), {}
         live, excluded = spec
         location = context.current
         items = live.scope.get("items", ())
         entry = getattr(renpy.exports, "MenuEntry", None)
-        kept, rejected = python_dict(), python_set()
+        kept, rejected, offered = python_dict(), python_set(), python_set()
+        withheld = python_dict()
         for item in items:
             if type(item) is not entry:
-                return ()
+                return (), (), {}
             action = item.action
             if (type(action) is not renpy.ui.ChoiceReturn or action.location is not location
                     or type(item.caption) not in _urmsg_texts or type(action.value) is not int
                     or not 0 <= action.value < len(menu.items)):
-                return ()
+                return (), (), {}
+            offered.add(action.value)
             if item.caption in excluded:
                 rejected.add(action.value)
+                if taking:
+                    withheld[action.value] = action
+            elif (taking and config.menu_actions and config.menu_include_disabled and action.sensitive is False
+                    and not _urmsg_no_test(menu.items[action.value][1])):
+                withheld[action.value] = action
             else:
                 kept[action.value] = action
-        if not kept or not rejected:
-            return ()
+        unavailable = tuple(i for i in guarded if i not in offered)
+        if not kept or not (taking or rejected or unavailable):
+            return (), (), {}
+        omitted = rejected.union(unavailable)
         seen = python_set()
         for focus in renpy.display.focus.focus_list:
             if type(focus.widget) is not renpy.display.behavior.Button:
@@ -887,13 +931,18 @@
             if (type(action) is not renpy.ui.ChoiceReturn or action.location is not location or
                     type(action.value) is not int):
                 continue
-            if action.value in rejected:
-                return ()
+            if action.value in omitted:
+                return (), (), {}
             if (focus.screen is live and kept.get(action.value) is action and focus.x is not None and
                     focus.w > 0 and focus.h > 0 and 0 <= focus.x <= config.screen_width - focus.w and
                     0 <= focus.y <= config.screen_height - focus.h):
                 seen.add(action.value)
-        return rejected if len(seen) == len(kept) else ()
+        if len(seen) != len(kept):
+            return (), (), {}
+        if taking:
+            kept.update(withheld)
+            kept.update((i, None) for i in unavailable)
+        return rejected, unavailable, kept if taking else {}
 
 
     _URMN_FONTS = python_dict()
@@ -1068,7 +1117,34 @@
             parts.append(_urmn_token("rule", _urmn_value_words(value)))
         return parts
 
-    def _urmn_rule(node, snapshot, prefix=u""):
+    _URMN_ARITHMETIC = {"Add": u"+", "Sub": u"\u2212", "Mult": u"\u00d7", "Div": u"/",
+                        "FloorDiv": u"//", "Mod": u"%", "Pow": u"**"}
+
+    def _urmn_requirement_operand(node, snapshot, nested=False, fallback=u"an unknown value"):
+        """Keep the source identity and read values only for literals and direct store names."""
+        if _urmn_name(node) is not None or _urmsg_literal(node)[0]:
+            tokens = _urmn_operand_tokens(node, snapshot)
+            if tokens:
+                return tokens
+        name = _urmsg_name(node)
+        if name is not None:
+            if u"[" in name and _urmw_has_location(node):
+                return [_urmn_token("rule", u"a value at a script location")]
+            return [_urmn_token("variable", _urmm_pretty(name), name)]
+        if isinstance(node, _urm_ast.BinOp) and type(node.op).__name__ in _URMN_ARITHMETIC:
+            left = _urmn_requirement_operand(node.left, snapshot, True)
+            right = _urmn_requirement_operand(node.right, snapshot, True)
+            tokens = left + [_urmn_token("operator", _URMN_ARITHMETIC[type(node.op).__name__])] + right
+        elif isinstance(node, _urm_ast.UnaryOp) and isinstance(node.op, (_urm_ast.UAdd, _urm_ast.USub)):
+            sign = u"+" if isinstance(node.op, _urm_ast.UAdd) else u"\u2212"
+            tokens = [_urmn_token("operator", sign)] + _urmn_requirement_operand(node.operand, snapshot, True)
+        else:
+            return [_urmn_token("rule", fallback)]
+        if nested:
+            return [_urmn_token("operator", u"(")] + tokens + [_urmn_token("operator", u")")]
+        return tokens
+
+    def _urmn_rule(node, snapshot, prefix=u"", authored=False):
         """Logical groups retain parentheses, including unlike nested joins."""
         if isinstance(node, _urm_ast.BoolOp):
             join = u"AND" if isinstance(node.op, _urm_ast.And) else u"OR"
@@ -1078,7 +1154,7 @@
                 nested = isinstance(part, _urm_ast.BoolOp)
                 if nested:
                     lead = (lead + u" (").lstrip()
-                child = _urmn_rule(part, snapshot, lead)
+                child = _urmn_rule(part, snapshot, lead, authored)
                 if child is None:
                     return None
                 out.extend(child)
@@ -1087,22 +1163,26 @@
             return out
         if isinstance(node, _urm_ast.UnaryOp) and isinstance(node.op, _urm_ast.Not):
             lead = (prefix + u" NOT").lstrip()
-            if isinstance(node.operand, _urm_ast.BoolOp):
-                child = _urmn_rule(node.operand, snapshot, lead + u" (")
+            if isinstance(node.operand, _urm_ast.BoolOp) or (authored and isinstance(
+                    node.operand, (_urm_ast.Compare, _urm_ast.UnaryOp))):
+                child = _urmn_rule(node.operand, snapshot, lead + u" (", authored)
                 return child + [_urmn_token("operator", u")")] if child is not None else None
-            return _urmn_rule(node.operand, snapshot, lead)
+            return _urmn_rule(node.operand, snapshot, lead, authored)
 
+        operand = _urmn_requirement_operand if authored else _urmn_operand_tokens
         out = python_list([_urmn_token("operator", prefix)]) if prefix else python_list()
         if isinstance(node, _urm_ast.Compare):
-            first = _urmn_operand_tokens(node.left, snapshot)
+            first = operand(node.left, snapshot)
             if not first:
                 return None
             out.extend(first)
             for op, ref in zip(node.ops, node.comparators):
                 operator = _URMN_COMPARE.get(type(op).__name__)
+                if authored and operator is None:
+                    operator = {"In": u"in", "NotIn": u"not in"}.get(type(op).__name__)
                 if operator is None:
                     return None
-                terms = _urmn_operand_tokens(ref, snapshot)
+                terms = operand(ref, snapshot)
                 if not terms:
                     return None
                 if len(terms) == 1 and terms[0][0] == "rule":
@@ -1112,11 +1192,14 @@
                     out.extend(terms)
             return out
 
-        tokens = _urmn_operand_tokens(node, snapshot)
+        if authored:
+            tokens = _urmn_requirement_operand(node, snapshot, fallback=u"a game check")
+        else:
+            tokens = operand(node, snapshot)
         return out + tokens if tokens else None
 
     def _urmn_same_code(a, b):
-        return all(getattr(a, field) == getattr(b, field)
+        return _urm_builtins.all(getattr(a, field) == getattr(b, field)
                    for field in ("co_code", "co_names", "co_consts", "co_varnames",
                                  "co_freevars", "co_cellvars", "co_argcount"))
 
@@ -1141,7 +1224,7 @@
                     compiled = renpy.python.py_compile(source, "exec", code.co_filename, line, cache=False)
                 except Exception:
                     continue
-                if any(type(inner) is type(code) and inner.co_name == stmt.name and
+                if _urm_builtins.any(type(inner) is type(code) and inner.co_name == stmt.name and
                        _urmn_same_code(inner, code) for inner in compiled.co_consts):
                     if found is not None:
                         return None

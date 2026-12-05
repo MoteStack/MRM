@@ -216,7 +216,7 @@ init 999 python:
         # Once every job asked for at start-up is done, what they read is
         # moved out of the collector's way (_urm_work_settle).
         if (not getattr(_URMMemory, "settled", False)
-                and any(not job.blocking_io for job in work.jobs.values()) and not _urm_work_busy(settling=True)):
+                and _urm_builtins.any(not job.blocking_io for job in work.jobs.values()) and not _urm_work_busy(settling=True)):
             _urm_work_settle()
 
     def _urm_work_settle():

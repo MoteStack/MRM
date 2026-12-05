@@ -33,7 +33,7 @@ screen urmq_tray():
         # inside fixed: after frame: so hovering adds no vbox child or gap
         if urmq_pointed():
             key 'mouseup_2' action Function(urmq_middle)
-        if any(button[0] == 'spot_pins' for button in _urmqB):
+        if _urm_builtins.any(button[0] == 'spot_pins' for button in _urmqB):
             add _URMQPinInput()
         $ _urmqT = urmq_tip()
         if _urmqT:

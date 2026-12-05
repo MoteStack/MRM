@@ -30,7 +30,7 @@ init 999 python:
 
     def _urmrn_name(value):
         return (isinstance(value, (str, type(u""))) and value == value.strip()
-                and _URMRN_NAME.match(value) is not None and any(c.isalnum() for c in value))
+                and _URMRN_NAME.match(value) is not None and _urm_builtins.any(c.isalnum() for c in value))
 
     def _urmrn_rules():
         return _urm_setting_at(_URMRN_SETTING, False) or ()
@@ -83,7 +83,7 @@ init 999 python:
                     names[preferred].discard(binding)
                 names.setdefault(original, python_set()).add(binding)
         st.catalog = python_dict((name, tuple(sorted(bindings))) for name, bindings in names.items()
-                                 if bindings or any(name == row[0] for row in _urmrn_rules()))
+                                 if bindings or _urm_builtins.any(name == row[0] for row in _urmrn_rules()))
         return st.catalog
 
     def _urmrn_match(text, resolved=False):
@@ -230,7 +230,7 @@ init 999 python:
         original, preferred = st.source.strip(), st.target.strip()
         if not _urmrn_name(original) or not _urmrn_name(preferred) or preferred == original:
             return u""
-        if preferred in _urmrn_catalog() or any(
+        if preferred in _urmrn_catalog() or _urm_builtins.any(
                 a != original and (a == preferred or b in (original, preferred))
                 for a, b, _slots in _urmrn_rules()):
             return u"That name already belongs to another character."

@@ -41,6 +41,11 @@ def said(text, n, indent):
 # The drawings' own made-up stretch (research/newmap q1 panel b, q3 panel a),
 # with their line counts: so the pictures can be laid beside the drawings.
 STORY = u"""
+define nmd_wait_speaker = Character("Dockkeeper", what_prefix="{w}", what_suffix="{w}")
+label nmd_speaker_waits:
+    nmd_wait_speaker "The bell rings."
+    return
+
 label nmd_start:
     "Start."
     menu:
@@ -243,6 +248,23 @@ init 1999 python:
         was_here = getattr(store, "_urmsg_here", None)
         was_stack = getattr(store, "_urmsg_live_stack", None)
         try:
+            menu = next(n for n in renpy.game.script.lookup('nmd_start').block if isinstance(n, renpy.ast.Menu))
+            first = next(i for i, item in enumerate(menu.items) if item[2])
+            change = (("dockPass1", True, False, True),)
+            arm = _URMNMStockArm(first, change, None, None, None, ())
+            section = _URMNMStockSection(menu, ((), ()), ((first, 'offered'),), (arm,), first)
+            layout = _urmsg_drain(_urmnm_canvas_section_steps(section, 800, 1))
+            check("previous choice keeps the shared variable name and viewer link", _urm_builtins.any(
+                words == urmi_sheet_title('dockPass1') and role == 'variable' and action == ('variable', 'dockPass1')
+                for words, x, y, width, role, action in layout.labels))
+            line = _urmnm_route_local(renpy.game.script.lookup('nmd_speaker_waits').next)
+            if not isinstance(line, renpy.ast.Say):
+                line = _urmnm_route_local(renpy.game.script.lookup('nmd_speaker_waits').block[0])
+            engine = _urmnm_stock_engine.character
+            actual_inputs = len(engine.DialogueTextTags(nmd_wait_speaker.what_prefix + line.what +
+                                                      nmd_wait_speaker.what_suffix).pause_end)
+            check("the forecast counts pauses added on both sides by a stock speaker",
+                  _urmnm_stock_says(line, python_dict()) == actual_inputs)
             _nmd_route_world(check)
             _nmd_audio_routes(check, pic)
             _nmd_rounding(check)

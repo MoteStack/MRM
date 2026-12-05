@@ -324,14 +324,168 @@ init 999 python:
     class _URMTakeState(python_object):
         def __init__(self):
             self.pending = python_list()   # [(if-statement, arm)], -1 = none matches
+            self.owner = None
+            self.scope = None
+            self.checkpoint = None
+
+    class _URMTakeScope(python_object):
+        def __init__(self, context, log, node, kind):
+            self.context, self.log, self.node, self.kind = context, log, node, kind
+            self.replay = None
+            self.checks = ()
+
+    _URM_TAKE_RECEIPT = "mrm.take.1"
 
     def _urm_take_state():
         return _urm_kept("take", _URMTakeState)
 
+    def _urm_take_scope(kind):
+        scope = _urm_take_state().scope
+        if (scope is not None and scope.kind == kind and scope.context is renpy.game.context()
+                and scope.log is renpy.game.log and scope.node is _urmsg_here()):
+            return scope
+        return None
+
+    def _urm_take_key(kind):
+        scope = _urm_take_scope(kind)
+        return id(scope) if scope is not None else None
+
+    def _urm_take_history_choice():
+        scope = _urm_take_scope("choices")
+        if scope is not None and scope.replay and renpy.in_fixed_rollback():
+            return scope.replay[3]
+        return None
+
+    def _urm_take_fixed_check():
+        scope = _urm_take_scope("paths")
+        return scope is not None and scope.replay is not None and renpy.in_fixed_rollback()
+
+    def _urm_take_record(scope, receipt, result):
+        _urm_take_state().checkpoint = (scope, receipt, result)
+
+    def _urm_take_menu_result(index, action=None, caption=None, forced=False):
+        scope = _urm_take_scope("choices")
+        if scope is None:
+            return None
+        if renpy.in_fixed_rollback():
+            return renpy.exports.roll_forward_core(scope.replay) if index == _urm_take_history_choice() else None
+        if action is None:
+            action = renpy.ui.ChoiceReturn(caption, index, scope.context.current)
+            forced = True
+        result = action()
+        if forced:
+            _urm_take_record(scope, (_URM_TAKE_RECEIPT, scope.node.name, scope.kind, index), result)
+        return result
+
+    def _urm_take_check_result(spec):
+        scope = _urm_take_scope("paths")
+        if scope is None or not spec or renpy.in_fixed_rollback():
+            return None
+        allow = config.say_allow_dismiss
+        if (config.skipping or (allow is not None and not allow())
+                or _urm_take_scope("paths") is not scope):
+            return None
+        state = _urm_take_state()
+        state.pending = python_list(spec)
+        state.owner = scope
+        parts = tuple((node.name, arm) for node, arm in spec)
+        _urm_take_record(scope, (_URM_TAKE_RECEIPT, scope.node.name, scope.kind, parts), True)
+        return True
+
+    def _urm_take_read(scope, receipt):
+        if (type(receipt) is not tuple or len(receipt) != 4
+                or receipt[:3] != (_URM_TAKE_RECEIPT, scope.node.name, scope.kind)):
+            return None
+        if scope.kind == "choices":
+            index = receipt[3]
+            supported = getattr(_urm_offers(), "take_menu", None)
+            if (type(index) is not int or not 0 <= index < len(scope.node.items)
+                    or not scope.node.items[index][2] or supported is None or not supported(scope.node)):
+                return None
+        else:
+            parts = receipt[3]
+            if type(parts) is not tuple or not parts:
+                return None
+            spec = python_list()
+            for part in parts:
+                if type(part) is not tuple or len(part) != 2:
+                    return None
+                key, arm = part
+                node = renpy.game.script.namemap.get(key)
+                if not isinstance(node, renpy.ast.If) or type(arm) is not int or not -1 <= arm < len(node.entries):
+                    return None
+                spec.append((node, arm))
+            scope.checks = tuple(spec)
+        return receipt
+
+    def _urm_take_interaction(previous):
+        def interact(*args, **kwargs):
+            state = _urm_take_state()
+            outer = state.scope
+            node = _urmsg_here()
+            mouse = kwargs.get("mouse")
+            kind = "choices" if mouse == "menu" and isinstance(node, renpy.ast.Menu) else (
+                "paths" if mouse == "say" and _urmsg_kind(node) == _URMSG_K_SAY else None)
+            if kind is None:
+                return previous(*args, **kwargs)
+            scope = _URMTakeScope(renpy.game.context(), renpy.game.log, node, kind)
+            pending = state.checkpoint
+            if pending and (pending[0].context is not scope.context or pending[0].log is not scope.log
+                            or pending[0].node is not node):
+                state.checkpoint = None
+            scope.replay = _urm_take_read(scope, renpy.exports.roll_forward_info())
+            if scope.replay is not None:
+                kwargs["roll_forward"] = scope.replay
+            state.scope = scope
+            try:
+                result = previous(*args, **kwargs)
+                rolled = scope.replay is not None and type(result) is tuple and result == scope.replay
+                if scope.replay is not None and (rolled or (result is True and renpy.in_fixed_rollback())):
+                    if kind == "choices":
+                        result = scope.replay[3]
+                        _urm_take_record(scope, scope.replay, result)
+                    else:
+                        state.pending = python_list(scope.checks)
+                        state.owner = scope
+                        _urm_take_record(scope, scope.replay, True)
+                        # An ordinary fixed dismissal still advances one pause.
+                        # The native roll-forward event completes the whole Say.
+                        if rolled:
+                            result = False
+                return result
+            except BaseException:
+                pending = state.checkpoint
+                if pending and pending[0].node is scope.node and pending[0].context is scope.context:
+                    state.checkpoint = None
+                    state.pending = python_list()
+                    state.owner = None
+                raise
+            finally:
+                state.scope = outer
+        return interact
+
+    def _urm_take_checkpoint(previous):
+        def checkpoint(data=None, *args, **kwargs):
+            state = _urm_take_state()
+            pending = state.checkpoint
+            if pending is not None:
+                scope, receipt, result = pending
+                if (scope.context is renpy.game.context() and scope.log is renpy.game.log
+                        and scope.node is _urmsg_here()):
+                    state.checkpoint = None
+                    if type(data) is type(result) and data == result:
+                        data = receipt
+            return previous(data, *args, **kwargs)
+        return checkpoint
+
     def _urm_take_due(node):
         """The arm for this if-statement now that it runs, used up."""
 
-        pending = _urm_take_state().pending
+        state = _urm_take_state()
+        owner = state.owner
+        if owner is not None and (owner.context is not renpy.game.context() or owner.log is not renpy.game.log):
+            return None
+        pending = state.pending
         for i, (target, arm) in enumerate(pending):
             if target is node:
                 del pending[i]
@@ -359,7 +513,27 @@ init 999 python:
         print("MRM: Take on a way the game picks stays off (%s)" % (error,))
 
     def _urm_take_forget():
-        _urm_take_state().pending = python_list()
+        state = _urm_take_state()
+        state.pending = python_list()
+        state.owner = None
 
-    if _urm_take_forget not in config.after_load_callbacks:
-        config.after_load_callbacks.append(_urm_take_forget)
+    def _urm_take_loaded():
+        _urm_take_forget()
+        _urm_take_state().checkpoint = None
+
+    def _urm_take_cancel_check():
+        scope = _urm_take_scope("paths")
+        state = _urm_take_state()
+        if (scope is not None and not renpy.in_fixed_rollback() and state.owner is not None
+                and state.owner.node is scope.node and state.owner.context is scope.context
+                and state.owner.log is scope.log):
+            state.checkpoint = None
+            _urm_take_forget()
+
+    if _urm_take_loaded not in config.after_load_callbacks:
+        config.after_load_callbacks.append(_urm_take_loaded)
+
+    if getattr(getattr(renpy, "ui", None), "interact", None) is not None:
+        renpy.ui.interact = _urm_take_interaction(renpy.ui.interact)
+    if getattr(getattr(renpy, "exports", None), "checkpoint", None) is not None:
+        renpy.exports.checkpoint = _urm_take_checkpoint(renpy.exports.checkpoint)

@@ -102,7 +102,7 @@ init 999 python:
             return False
         tree = _urmp_parse(value)
         if key == "file" and isinstance(tree, (_urm_ast.List, _urm_ast.Tuple)):
-            return all(_urmsg_literal(item)[0] for item in tree.elts)
+            return _urm_builtins.all(_urmsg_literal(item)[0] for item in tree.elts)
         return _urmsg_literal(tree)[0]
 
     def _urmnm_route_audio(node):
@@ -121,7 +121,7 @@ init 999 python:
         return (code is not None and code.co_name in _URMNM_ROUTE_AUDIO_HANDLERS
                 and _urmsg_file(code.co_filename) == "renpy/common/000statements.rpy"
                 and type(operands) is dict
-                and all(_urmnm_route_audio_operand(key, value) for key, value in operands.items()))
+                and _urm_builtins.all(_urmnm_route_audio_operand(key, value) for key, value in operands.items()))
 
     def _urmnm_route_next(node, kind):
         if kind in _URMNM_ROUTE_QUIET or isinstance(node, renpy.ast.Say):
@@ -244,7 +244,7 @@ init 999 python:
 
     def _urmnm_route_merge(paths):
         """The first statement reached by every arm with the same continuation."""
-        if not paths or any(not trace for trace, _status in paths):
+        if not paths or _urm_builtins.any(not trace for trace, _status in paths):
             return None
         first = paths[0][0]
         common = python_set(first)
@@ -322,7 +322,7 @@ init 999 python:
             kind = type(node).__name__
             if kind == "Python":
                 statements = _urmnm_route_python(node)
-                if statements is None or not all(_urmn_write(stmt, snapshot) for stmt in statements):
+                if statements is None or not _urm_builtins.all(_urmn_write(stmt, snapshot) for stmt in statements):
                     _urmn_forget_snapshot(snapshot)
             elif kind == "If" and _urmnm_route_nonsplit(node):
                 _urmn_forget_snapshot(snapshot)
@@ -335,6 +335,552 @@ init 999 python:
         text = renpy.translation.translate_string(words)
         text = _urm_player_text(text)
         return _urmp_plain(text, limit=len(text), escape_tags=False)
+
+    def _urmnm_stock_presenter(menu):
+        if _urmn_presenter(menu) == ("choice", ()):
+            return True
+        if _urmn_native_menu_name(menu) != "choice":
+            return False
+        screen = renpy.display.screen.get_screen_variant("choice")
+        if screen is None:
+            return False
+        cache = _urm_kept("story stock viewport", python_dict)
+        if screen not in cache:
+            children = getattr(screen.ast, "children", ())
+            view = children[0] if len(children) == 1 else None
+            native = _urmnm_stock_engine.sl2.sldisplayables.sl2viewport
+            pure = (getattr(view, "displayable", None) is native and not view.positional
+                    and not view.default_keywords and _urmn_presenter_exclusions(view) == ())
+            if pure:
+                for key, expression in view.keyword:
+                    known, value = _urmsg_literal(_urmp_parse(expression))
+                    if (key not in ("xsize", "ysize", "xinitial", "yinitial", "mousewheel", "draggable")
+                            or not known or type(value) not in _URMN_NUMBERS + (bool,)):
+                        pure = False
+                        break
+            cache[screen] = pure
+        return cache[screen]
+
+    def _urmnm_stock_cover(covers, clip, x, y, w, h):
+        rect = max(x, clip[0]), max(y, clip[1]), min(x + w, clip[2]), min(y + h, clip[3])
+        if rect[0] < rect[2] and rect[1] < rect[3]:
+            covers.append(rect)
+
+    def _urmnm_stock_leaf_size(leaf, types, caption=False):
+        surface, grid, texture, model, mesh_type = types
+        if isinstance(leaf, surface):
+            return surface.get_size(leaf)
+        kind = type(leaf)
+        if kind is grid:
+            return grid.get_size(leaf)
+        if kind is not texture and kind is not model:
+            return None
+        mesh = leaf.mesh
+        if (leaf.shaders != ("renpy.texture",) or type(mesh) is not mesh_type
+                or mesh.points > 16 or mesh.triangles > 16
+                or kind is model and type(leaf.get_texture(0)) is not texture):
+            return None
+        w, h = leaf.get_size()
+        points = python_list()
+        for x, y, z, weight in mesh.get_points():
+            if z or weight != 1:
+                return None
+            px, py = leaf.reverse.transform(x, y)
+            if not (0 <= px <= w and 0 <= py <= h):
+                return None
+            points.append((px, py))
+        # A bounding box suffices for a blocker. For glyphs, the native
+        # crop's triangle fan must enclose the whole texture rectangle.
+        if caption:
+            fan = tuple((0, i, i + 1) for i in range(1, len(points) - 1))
+            if tuple(mesh.get_triangles()) != fan:
+                return None
+            area = 0.0
+            for (x, y), (nx, ny) in zip(points, points[1:] + points[:1]):
+                if not (x == nx and x in (0, w) or y == ny and y in (0, h)):
+                    return None
+                area += x * ny - nx * y
+            if _urm_builtins.abs(area) != 2 * w * h:
+                return None
+        return w, h
+
+    def _urmnm_stock_plain_caption(caption, label):
+        # Match the already substituted, tokenized text actually painted.
+        tokens = caption.tokens or ()
+        return (len(tokens) == 1 and tokens[0] == (_urmnm_stock_engine.text.text.TEXT, label)
+                and 0 < len(label) <= 256 and label.strip() and not caption.slow
+                and caption.style.color and caption.style.color[3] == 255)
+
+    class _URMNMCaptionInk(python_object):
+        """Witness the ordinary button's existing glyph draw and its exact native frame."""
+
+        def __init__(self):
+            import threading
+            self.paint = threading.local()
+            self.render = self.draw = self.bounds = self.get_font = None
+            self.legacy = False
+            self.frames = _urmnm_weakref.WeakValueDictionary()
+            self.begin()
+
+        def begin(self):
+            self.frames.clear()
+            self.presenter = None
+            self.glyph_budget = 1024
+            self.legacy_budget = 256
+            self.legacy_elapsed = 0.0
+            self.pixel_budget = 1048576
+
+        def legacy_time_left(self, remaining):
+            # Two short answers can share a cold font setup. Limit the
+            # longer aggregate work on a dense menu to the normal slice.
+            limit = .010 if remaining >= 256 - 64 else .0035
+            return limit - self.legacy_elapsed
+
+        def install(self):
+            text = _urmnm_stock_engine.text.text
+            render = vars(text.Text).get("render")
+            draw = vars(text.TextSegment).get("draw")
+            native_bounds = vars(text.TextSegment).get("bounds")
+            fonts = text.font
+            for method, name, module in ((render, "render", text), (draw, "draw", text), (native_bounds, "bounds", text),
+                                         (fonts.get_font, "get_font", fonts)):
+                if (type(method) is not type(_urmnm_stock_plain_caption) or method.__globals__ is not vars(module)
+                        or method.__code__.co_name != name):
+                    return
+
+            version = _urmnm_stock_engine.version_tuple[:3]
+            self.legacy = version == (7, 3, 5)
+            if version[0] == 7 and not self.legacy:
+                return
+            if self.legacy:
+                # This adapter reproduces one specific native implementation.
+                # A modified method or a different font dispatch stays neutral.
+                import hashlib
+                code = native_bounds.__code__
+                if (hashlib.sha256(code.co_code).hexdigest() != "7cce058519063b9c3fb00e2c7aff7af67005e21f25dd71bd9f0165442da723f4"
+                        or code.co_consts[1:] != (0,)
+                        or code.co_names != ("font", "get_font", "size", "bold", "italic", "antialias",
+                                             "vertical", "hinting", "oversample", "bounds")):
+                    return
+
+            observer = self
+            def observe_render(self, width, height, st, at):
+                caption = self
+                pending = _URMNM_ROUTE_LIVE.pending
+                if pending is None or type(caption) is not text.Text:
+                    return render(caption, width, height, st, at)
+                frame = _urmnm_stock_sys._getframe(1)
+                for _ in range(6):
+                    if frame is None:
+                        break
+                    button = frame.f_locals.get("self")
+                    if type(button) is _urmnm_stock_engine.display.behavior.Button:
+                        if (vars(button).get("child") is caption and type(button.action) is renpy.ui.ChoiceReturn
+                                and type(button.action.label) in _urmsg_texts and type(button.action.value) is int
+                                and button.action.location == pending[1].name):
+                            if observer.presenter is None:
+                                observer.presenter = _urmnm_stock_presenter(pending[1])
+                            if observer.presenter:
+                                return observer.paint_button(render, caption, button.action, width, height, st, at)
+                        break
+                    frame = frame.f_back
+                return render(caption, width, height, st, at)
+
+            def observe_draw(self, glyphs, di, xo, yo, layout):
+                result = draw(self, glyphs, di, xo, yo, layout)
+                active = getattr(observer.paint, "active", None)
+                if active is not None and not di.outline and di.override_color is None:
+                    if observer.legacy and getattr(layout, "_urmnm_legacy_spans", None) is None:
+                        layout._urmnm_ink_bounds = None
+                        return result
+                    started = _urmnm_canvas_clock() if observer.legacy else None
+                    try:
+                        observer.record(active, self, glyphs, di.surface, xo, yo, layout)
+                    except Exception:
+                        layout._urmnm_ink_bounds = None
+                    finally:
+                        if started is not None:
+                            observer.legacy_elapsed += _urmnm_canvas_clock() - started
+                return result
+
+            self.render, self.draw, self.get_font = observe_render, observe_draw, fonts.get_font
+            text.Text.render, text.TextSegment.draw = observe_render, observe_draw
+            self.bounds = native_bounds
+            if self.legacy:
+                def observe_bounds(self, glyphs, bounds, layout):
+                    active = getattr(observer.paint, "active", None)
+                    if (active is None or observer.legacy_budget <= 0
+                            or vars(text.TextSegment).get("bounds") is not observe_bounds):
+                        return native_bounds(self, glyphs, bounds, layout)
+                    face = None
+                    try:
+                        remaining = observer.legacy_budget - len(glyphs)
+                        if (glyphs and len(glyphs) == len(active[1]) and remaining >= 0
+                                and observer.legacy_time_left(remaining) > 0 and glyphs[0].y == glyphs[-1].y
+                                and not self.underline and not self.strikethrough
+                                and _urmnm_stock_plain_caption(*active) and len(layout.paragraphs) == 1
+                                and len(layout.paragraphs[0]) == 1 and layout.paragraphs[0][0] == (self, active[1])):
+                            face = observer.painted_font(self, layout)
+                    except Exception:
+                        pass
+                    if face is None:
+                        return native_bounds(self, glyphs, bounds, layout)
+                    resolved = fonts.get_font(self.font, self.size, self.bold, self.italic, 0, self.antialias,
+                                              self.vertical, self.hinting, layout.oversample)
+                    if resolved is not face:
+                        return resolved.bounds(glyphs, bounds)
+                    observer.legacy_budget -= len(glyphs)
+                    started = _urmnm_canvas_clock()
+                    try:
+                        return observer.legacy_bounds(face, self, glyphs, bounds, layout)
+                    finally:
+                        observer.legacy_elapsed += _urmnm_canvas_clock() - started
+                self.bounds = text.TextSegment.bounds = observe_bounds
+
+        def legacy_bounds(self, face, segment, glyphs, bounds, layout):
+            # Same ordered native glyph visits as the 7.3.5 batch. Its
+            # left/top are signed; FreeType bitmap width/rows are unsigned.
+            x, y, right, bottom = bounds
+            spans = python_list()
+            for glyph in glyphs:
+                left, top, r, b = face.bounds([glyph], (2147483647, 2147483647, 0, 0))
+                x, y = min(x, left), min(y, top)
+                if (r & 0xffffffff) > (right & 0xffffffff):
+                    right = r
+                if (b & 0xffffffff) > (bottom & 0xffffffff):
+                    bottom = b
+                spans.append((left, r) if top < b else (0, 0))
+            layout._urmnm_legacy_spans = (id(segment), id(glyphs), spans)
+            return x, y, right, bottom
+
+        def painted_font(self, segment, layout):
+            # Read the native cache entry the stock segment just drew with.
+            # No font loading, game-supplied fonts or callback dispatch here.
+            fonts = _urmnm_stock_engine.text.text.font
+            if (fonts.get_font is not self.get_font or type(segment) is not _urmnm_stock_engine.text.text.TextSegment
+                    or type(segment.font) not in _urmsg_texts or segment.vertical
+                    or getattr(_urmnm_stock_engine.game.preferences, "high_contrast", False)
+                    or getattr(_urmnm_stock_engine.config, "debug_text_alignment", False)):
+                return None
+            replacements = _urmnm_stock_engine.config.font_replacement_map
+            if (type(replacements) is not _urm_builtins.dict or type(fonts.image_fonts) is not _urm_builtins.dict
+                    or type(fonts.font_cache) is not _urm_builtins.dict):
+                return None
+            name = segment.font
+            base = (name, segment.size, segment.bold, segment.italic)
+            if (name, segment.bold, segment.italic) in replacements or base in fonts.image_fonts:
+                return None
+            key = base + (0, segment.antialias, segment.vertical, segment.hinting, layout.oversample)
+            if hasattr(segment, "shaper"):
+                if segment.instance or segment.axis or segment.features:
+                    return None
+                key += (segment.shaper, segment.instance, None if segment.axis is None else (),
+                        None if segment.features is None else ())
+            face = fonts.font_cache.get(key)
+            if type(face) in (fonts.ftfont.FTFont, getattr(getattr(fonts, "hbfont", None), "HBFont", None)):
+                return face
+            return None
+
+        def record(self, active, segment, glyphs, surface, x, y, layout):
+            caption, label = active
+            if hasattr(layout, "_urmnm_ink_bounds"):
+                layout._urmnm_ink_bounds = None
+                return
+            layout._urmnm_ink_bounds = None
+            width, height = surface.get_size()
+            area = width * height
+            if (area > min(131072, self.pixel_budget) or len(glyphs) > self.glyph_budget
+                    or not _urmnm_stock_plain_caption(caption, label)
+                    or len(layout.paragraphs) != 1 or len(layout.paragraphs[0]) != 1
+                    or layout.paragraphs[0][0] != (segment, label) or len(glyphs) != len(label)
+                    or getattr(segment, "shader", None) or segment.underline or segment.strikethrough):
+                return
+            self.glyph_budget -= len(glyphs)
+            self.pixel_budget -= area
+            face = self.painted_font(segment, layout)
+            if face is None:
+                return
+            legacy_spans = None
+            if self.legacy:
+                packet = getattr(layout, "_urmnm_legacy_spans", None)
+                layout._urmnm_legacy_spans = None
+                if (packet is None or packet[:2] != (id(segment), id(glyphs))
+                        or len(packet[2]) != len(glyphs)
+                        or vars(_urmnm_stock_engine.text.text.TextSegment).get("bounds") is not self.bounds):
+                    return
+                legacy_spans = packet[2]
+            # Each native bitmap has its own bearing. A neighboring J can
+            # paint inside a missing N's advance cell. Count only pixels
+            # outside every other glyph's possible horizontal footprint.
+            deadline = _urmnm_canvas_clock() + self.legacy_time_left(self.legacy_budget) if self.legacy else None
+            spans = python_list()
+            for i, (char, glyph) in enumerate(zip(label, glyphs)):
+                if deadline is not None and i % 8 == 0 and _urmnm_canvas_clock() >= deadline:
+                    return
+                if glyph.character != ord(char):
+                    return
+                if not glyph.draw:
+                    if not char.isspace():
+                        return
+                    continue
+                # The stock layout already recorded every bitmap's overhang.
+                # bounds rounds the position; draw truncates it after moving.
+                pos = glyph.x + getattr(glyph, "x_offset", 0.0)
+                shift = int(int(pos + x) + .5) - int(pos + .5)
+                if legacy_spans is not None:
+                    left, right = legacy_spans[i]
+                    if left >= right:
+                        if not char.isspace():
+                            return
+                        continue
+                    left, right = left + shift, right + shift
+                else:
+                    if not hasattr(glyph, "add_left"):
+                        return
+                    left = glyph.x - glyph.add_left + shift
+                    end = glyph.x + glyph.width + glyph.add_right + shift
+                    right = int(end)
+                    if right < end:
+                        right += 1
+                spans.append((left, right, not char.isspace()))
+            following = width
+            strips = python_list()
+            for left, right, required in reversed(spans):
+                strips.append((left, right, required, following))
+                following = min(following, left)
+            preceding = 0
+            for i, (left, right, required, following) in enumerate(reversed(strips)):
+                if deadline is not None and i % 4 == 0 and _urmnm_canvas_clock() >= deadline:
+                    return
+                if required:
+                    start, end = max(0, left, preceding), min(width, right, following)
+                    if start >= end:
+                        return
+                    box = surface.subsurface((start, 0, end - start, height)).get_bounding_rect(128)
+                    if not box.width or not box.height:
+                        return
+                preceding = max(preceding, right)
+            bounds = surface.get_bounding_rect(128)
+            if bounds.width and bounds.height:
+                layout._urmnm_ink_bounds = tuple(bounds)
+
+        def paint_button(self, render, caption, action, width, height, st, at):
+            previous = getattr(self.paint, "active", None)
+            self.paint.active = caption, action.label
+            try:
+                frame = render(caption, width, height, st, at)
+            finally:
+                self.paint.active = previous
+            try:
+                layout = caption.get_layout()
+                bounds = getattr(layout, "_urmnm_ink_bounds", None)
+                if (bounds and not caption.slow and not layout.displayable_blits
+                        and not getattr(layout, "textshaders", None) and len(frame.children) == len(layout.outlines)):
+                    for layer, child in zip(layout.outlines, frame.children):
+                        if layer[0] == 0 and layer[1] is None:
+                            w, h = child[0].get_size()
+                            x, y, bw, bh = bounds
+                            if 0 <= x < x + bw <= w and 0 <= y < y + bh <= h:
+                                # The frame owns this set. The weak entry survives
+                                # native layout-cache rotation without keeping the
+                                # caption, any Render, or a texture alive.
+                                self.frames[(id(frame.parents), action.value)] = frame.parents
+                            break
+            except Exception:
+                pass
+            return frame
+
+        def matches(self, frame, index):
+            text = _urmnm_stock_engine.text.text
+            if (self.draw is None or vars(text.Text).get("render") is not self.render
+                    or vars(text.TextSegment).get("draw") is not self.draw
+                    or vars(text.TextSegment).get("bounds") is not self.bounds):
+                return False
+            surface = renpy.display.pgrender.pygame.Surface
+            for _ in range(8):
+                if frame.cache_killed:
+                    return False
+                if self.frames.get((id(frame.parents), index)) is frame.parents:
+                    return True
+                # A native viewport can crop a caption twice even when it
+                # keeps every glyph. Follow only the exact same backing
+                # pixels, positions and layers back to their witnessed frame.
+                parents = frame.depends_on_list
+                if not parents or len(parents) != 1:
+                    return False
+                source = parents[0]
+                if (source.render_of != frame.render_of or not frame.children
+                        or len(source.children) != len(frame.children)):
+                    return False
+                for shown, original in zip(frame.children, source.children):
+                    a, b = shown[0], original[0]
+                    if (shown[1:] != original[1:] or not isinstance(a, surface) or not isinstance(b, surface)
+                            or surface.get_size(a) != surface.get_size(b)
+                            or a._pixels_address != b._pixels_address or a.get_pitch() != b.get_pitch()
+                            or a.get_abs_parent() is not b.get_abs_parent()):
+                        return False
+                frame = source
+            return False
+
+    def _urmnm_stock_caption_clear(frame, x, y, sx, sy, clip, button, covers, types):
+        # A viewport can leave an 800-pixel wrapper around a 124-pixel
+        # glyph surface. Use the actual painted caption, not the wrapper
+        # or the unused padding of the button behind the corner card.
+        left, top = max(clip[0], button[0]), max(clip[1], button[1])
+        right, bottom = min(clip[2], button[2]), min(clip[3], button[3])
+        ink = False
+        for child, dx, dy, focus, main in frame.children:
+            size = _urmnm_stock_leaf_size(child, types, True)
+            if size is None:
+                return False
+            w, h = size
+            if w <= 0 or h <= 0:
+                continue
+            x1, y1 = x + sx * dx, y + sy * dy
+            x2, y2 = x1 + sx * w, y1 + sy * h
+            if (not (left <= x1 < x2 <= right and top <= y1 < y2 <= bottom)
+                    or _urm_builtins.any(l < x2 and x1 < r and t < y2 and y1 < b for l, t, r, b in covers)):
+                return False
+            ink = True
+        return ink
+
+    def _urmnm_stock_painted(live, available):
+        # Front-to-back through the completed native frame. Never query a
+        # game mask or render a screen to find which answer might be there.
+        renderer = renpy.display.render
+        root = renderer.screen_render
+        if root is None:
+            return {}
+        focused = python_dict()
+        for spot in renpy.display.focus.focus_list:
+            if (spot.screen is live and type(spot.widget) is renpy.display.behavior.Button
+                    and spot.x is not None and spot.w > 0 and spot.h > 0):
+                focused[spot.widget] = (spot.x, spot.y, spot.w, spot.h)
+
+        modules = _urmnm_stock_sys.modules
+        types = (renpy.display.pgrender.pygame.Surface,
+                 getattr(modules.get("renpy.gl.gltexture"), "TextureGrid", None),
+                 getattr(modules.get("renpy.gl2.gl2texture"), "Texture", None),
+                 getattr(modules.get("renpy.gl2.gl2model"), "GL2Model", None),
+                 getattr(modules.get("renpy.gl2.gl2mesh2"), "Mesh2", None))
+        found, covers = python_dict(), python_list()
+        bounds = (0, 0, config.screen_width, config.screen_height)
+        todo = [(root, 0, 0, bounds, False, True, 1.0, 1.0, None)]
+        for _ in range(512):
+            if not todo:
+                break
+            frame, x, y, clip, inside, interactive, sx, sy, candidate = todo.pop()
+            left, top, right, bottom = clip
+            if frame is None:  # The button's own caption has now been read.
+                _urmnm_stock_cover(covers, clip, x, y, sx, sy)
+                continue
+            if not isinstance(frame, renderer.Render):
+                size = _urmnm_stock_leaf_size(frame, types)
+                if size is not None:
+                    w, h = size
+                    _urmnm_stock_cover(covers, clip, x, y, sx * w, sy * h)
+                else:
+                    covers.append(clip)
+                continue
+            if frame.focus_screen is not None:
+                inside = frame.focus_screen is live
+            x2, y2 = x + sx * frame.width, y + sy * frame.height
+            if frame.xclipping:
+                left, right = max(left, x), min(right, x2)
+            if frame.yclipping:
+                top, bottom = max(top, y), min(bottom, y2)
+            if left >= right or top >= bottom:
+                continue
+            clip = left, top, right, bottom
+            if (frame.operation != renderer.BLIT or getattr(frame, "draw_func", None) or frame.mesh
+                    or frame.shaders or frame.pass_focuses):
+                covers.append(clip)
+                continue
+            if frame.alpha != 1.0:
+                candidate = None
+
+            button = next((d for d in frame.render_of if type(d) is renpy.display.behavior.Button), None)
+            if button is not None:
+                candidate = None
+                action, caption = button.action, vars(button).get("child")
+                size = vars(button).get("window_size")
+                if size is not None:
+                    x2, y2 = min(x2, x + sx * size[0]), min(y2, y + sy * size[1])
+                if (size and inside and interactive and sx == sy == frame.alpha == 1.0
+                        and left <= x < x + size[0] <= right and top <= y < y + size[1] <= bottom
+                        and not frame.forward and not frame.reverse and type(action) is renpy.ui.ChoiceReturn
+                        and available.get(action.value) is action and type(caption) is _urmnm_stock_engine.text.text.Text
+                        and _urmnm_stock_plain_caption(caption, action.label)):
+                    if not action.sensitive and size == (frame.width, frame.height):
+                        candidate = caption, action.value, "disabled", (x, y, x2, y2)
+                    elif (action.sensitive and focused.get(button) == (x, y) + size
+                            and not _urm_builtins.any(f[-1] is not None for f in frame.focuses or ())):
+                        candidate = caption, action.value, "offered", (x, y, x2, y2)
+                todo.append((None, x, y, clip, False, False, x2 - x, y2 - y, None))
+            if frame.forward or frame.reverse:
+                matrix = frame.reverse
+                if matrix is None:
+                    covers.append(clip)
+                    continue
+                ax, ay = matrix.transform(1, 0)
+                bx, by = matrix.transform(0, 1)
+                if ay or bx or ax <= 0 or by <= 0:
+                    covers.append(clip)
+                    continue
+                sx *= ax
+                sy *= by
+                interactive = False
+            if candidate and _urm_builtins.any(d is candidate[0] for d in frame.render_of):
+                if (_URMNM_CAPTION_INK.matches(frame, candidate[1])
+                        and _urmnm_stock_caption_clear(frame, x, y, sx, sy, clip, candidate[3], covers, types)):
+                    found[candidate[1]] = candidate[2]
+            if button is None:
+                for focus in frame.focuses or ():
+                    fx, fy, fw, fh = focus[2:6]
+                    if fx is not None:
+                        _urmnm_stock_cover(covers, clip, x + sx * fx, y + sy * fy, sx * fw, sy * fh)
+            interactive = interactive and frame.alpha == 1.0
+            if len(frame.children) + len(todo) > 512:
+                break
+            for child, dx, dy, focus, main in frame.children:
+                todo.append((child, x + sx * dx, y + sy * dy, clip, inside, interactive and focus, sx, sy, candidate))
+        return found
+
+    def _urmnm_route_stock_options(menu, selected=None):
+        """Read the actual native entries of the unfiltered choice presenter."""
+        if (type(menu) is not renpy.ast.Menu or menu.set or menu.arguments
+                or renpy.exports.menu is not _URMN_NATIVE_MENU
+                or renpy.display_menu is not _URMN_NATIVE_DISPLAY_MENU
+                or config.say_menu_text_filter
+                or len(menu.items) > 48 or _urm_builtins.any(getattr(menu, "item_arguments", ()) or ())
+                or not _urmnm_stock_presenter(menu)):
+            return ()
+        live = renpy.get_screen("choice", layer=config.choice_layer)
+        if (type(live) is not renpy.display.screen.ScreenDisplayable or not live.transient
+                or live.screen is not renpy.display.screen.get_screen_variant("choice")):
+            return ()
+        entries = live.scope.get("items") or live.scope.get("_kwargs", {}).get("items", ())
+        entry_type = renpy.exports.MenuEntry
+        available = python_dict()
+        for item in entries:
+            if type(item) is not entry_type:
+                return ()
+            action = item.action
+            if action is None:  # A native menu heading has no option or action.
+                continue
+            if (type(action) is not renpy.ui.ChoiceReturn or action.location != menu.name
+                    or type(action.value) is not int or not 0 <= action.value < len(menu.items)
+                    or not menu.items[action.value][2] or action.value in available
+                    or type(action.sensitive) is not bool or type(item.caption) not in _urmsg_texts
+                    or action.label != item.caption or item.caption != menu.items[action.value][0]):
+                return ()
+            available[action.value] = action
+        if not available or (selected is not None and (
+                not selected.sensitive or available.get(selected.value) is not selected)):
+            return ()
+        painted = _urmnm_stock_painted(live, available)
+        return tuple((at, "hidden" if at not in available else painted.get(at, "unknown"))
+                     for at, (caption, _cond, block) in enumerate(menu.items) if caption and block)
 
     def _urmnm_route_arm_rows(block, snapshot, limit, depth=0):
         """Authored writes and the nested conditions or cues that own them."""
@@ -760,3 +1306,303 @@ init 999 python:
         if regions:
             for result in _urmnm_route_world_steps(plan, root, regions, False):
                 yield result
+
+# Certificates for the next standard Menu under ordinary dialogue controls.
+# Only indexes, statement identities, caller frames and small primitive changes
+# survive the live selection. A path that stops early has no destination.
+init 999 python:
+
+    import re as _urmnm_stock_re
+    import sys as _urmnm_stock_sys
+    import weakref as _urmnm_weakref
+    import renpy as _urmnm_stock_engine
+
+    _URMNMStockArm = _urmnm_namedtuple("URMNMStockArm", "index changes target caller advances options")
+    _URMNM_STOCK_TAG = _urmnm_stock_re.compile(r"\{\{|\{([^{}]*)\}|[{}]")
+    _URMNM_STOCK_FIELD = _urmnm_stock_re.compile(r"\[\[|\[([a-zA-Z_]\w*)\]|\[")
+    _URMNM_STOCK_TYPES = _URMN_NUMBERS + (bool, type(None))
+
+    def _urmnm_stock_callbacks(callbacks):
+        source = _urmnm_stock_callbacks.__code__.co_filename
+        for callback in callbacks or ():
+            if type(callback) is not type(_urmnm_stock_callbacks) or callback.__code__.co_filename != source:
+                return False
+        return True
+
+    def _urmnm_stock_says(node, facts):
+        engine = _urmnm_stock_engine
+        name = node.who or "narrator"
+        if name in facts:
+            return None  # A projected assignment replaced this speaker.
+        speaker = vars(store).get(name)
+        if (type(speaker) is not engine.character.ADVCharacter or getattr(node, "arguments", None) is not None
+                or vars(speaker).get("dynamic") or vars(speaker).get("condition") is not None
+                or vars(speaker).get("show_function") is not engine.character.show_display_say
+                or vars(speaker).get("display_args", {}).get("callback")
+                or getattr(renpy.config, "character_callback", None)
+                or not _urmnm_stock_callbacks(getattr(renpy.config, "all_character_callbacks", ()))):
+            return None
+        properties = vars(speaker)
+        interact = properties.get("display_args", {}).get("interact")
+        if type(interact) is not bool:
+            return None
+        if not node.interact or not interact:
+            return 0
+        prefix, suffix = properties.get("what_prefix"), properties.get("what_suffix")
+        if (type(prefix) not in _urmsg_texts or type(suffix) not in _urmsg_texts
+                or type(node.what) not in _urmsg_texts or "[" in prefix or "[" in suffix
+                or config.say_menu_text_filter):
+            return None
+        # Versions substitute and translate the pattern, body and/or
+        # separate decorations in different orders. If any of those
+        # translations changes the input, defer to the observed count.
+        language = renpy.game.preferences.language
+        strings = engine.game.script.translator.strings.get(language)
+        keys = (prefix, suffix, node.what, prefix + "[[what]" + suffix)
+        if strings is not None and (
+                type(strings) is not engine.translation.StringTranslator or type(strings.translations) is not _urm_builtins.dict
+                or _urm_builtins.any(strings.translations.get(word, word) != word for word in keys)):
+            return None
+        what = prefix + node.what + suffix
+        if config.old_substitutions and "%" in what:
+            return None
+        # An interpolated name cannot insert an extra wait unless it contains markup.
+        for match in _URMNM_STOCK_FIELD.finditer(what):
+            if match.group() == "[[":
+                continue
+            field = match.group(1)
+            if not field:
+                return None
+            value = _urmn_read(field, facts)
+            if type(value) not in _urmsg_texts or "[" in value or "{" in value:
+                return None
+        count = 1
+        for match in _URMNM_STOCK_TAG.finditer(what):
+            tag = match.group(1)
+            if match.group() == "{{" or tag in ("b", "/b", "i", "/i", "u", "/u", "/color", "/size"):
+                continue
+            if tag in ("p", "w"):
+                if not getattr(engine.character, "less_pauses", False):
+                    count += 1
+            elif not tag or not (tag.startswith("color=#") or tag.startswith("size=")):
+                return None
+        return count
+
+    def _urmnm_stock_position(name):
+        obj = vars(store).get(name)
+        engine = _urmnm_stock_engine
+        if type(obj) is not getattr(engine.display.motion, "ATLTransform", None):
+            return False
+        block = obj.atl
+        if (type(block) is not engine.atl.RawBlock or block.animation or obj.child is not None
+                or getattr(obj.parameters, "parameters", ()) or obj.kwargs or len(block.statements) > 16):
+            return False
+        for statement in block.statements:
+            if (type(statement) is not engine.atl.RawMultipurpose or statement.expressions or statement.warper
+                    or getattr(statement, "warp_function", None) or statement.splines or statement.revolution
+                    or str(statement.duration) not in ("0", "0.0", "None")
+                    or str(statement.circles) not in ("0", "0.0")):
+                return False
+            for key, expr in statement.properties:
+                known, value = _urmsg_literal(_urmp_parse(expr))
+                if key not in ("xalign", "yalign", "xpos", "ypos", "xanchor", "yanchor") or not known or type(value) not in _URMN_NUMBERS:
+                    return False
+        return True
+
+    def _urmnm_stock_picture(node, kind, facts):
+        engine = _urmnm_stock_engine
+        if (getattr(renpy.config, kind.lower(), None) is not getattr(engine.exports, kind.lower(), None)
+                or getattr(renpy.config, "scene_callbacks", ()) or getattr(renpy.config, kind.lower() + "_callbacks", ())
+                or not node.imspec or len(node.imspec) != 7
+                or getattr(node, "atl", None)):
+            return False
+        name, expression, tag, positions, layer, zorder, behind = node.imspec
+        if expression is not None or tag or layer not in (None, "master") or zorder is not None or behind:
+            return False
+        if not _urm_builtins.all(position not in facts and _urmnm_stock_position(position) for position in positions or ()):
+            return False
+        image = engine.display.image.images.get(tuple(name))
+        return type(image) is engine.display.im.Image and type(vars(image).get("filename")) in _urmsg_texts
+
+    def _urmnm_stock_with(node, facts):
+        expr = _urmp_parse(node.expr)
+        known, value = _urmsg_literal(expr)
+        if known and value is None:
+            return True
+        engine = _urmnm_stock_engine
+        cb = getattr(renpy.config, "with_callback", None)
+        if cb is not None:
+            if type(cb) is not type(_urmnm_stock_with):
+                return False
+            code = cb.__code__
+            if (cb is not vars(store).get("_default_with_callback") or code is None
+                    or _urmsg_file(code.co_filename) != "renpy/common/00obsolete.rpy"
+                    or vars(store).get("_window_during_transitions") is not False):
+                return False
+        for action in config.mode_callbacks:
+            code = getattr(action, "__code__", None)
+            if (code is None or code.co_name != "_nvl_adv_callback"
+                    or _urmsg_file(code.co_filename) != "renpy/common/00nvl_mode.rpy"):
+                return False
+        wrapper = engine.defaultstore.Dissolve
+        if isinstance(expr, _urm_ast.Name):
+            transition = None if expr.id in facts else vars(store).get(expr.id)
+            if type(transition) is not type(wrapper):
+                return False
+            function = getattr(transition, "func", None) or vars(transition).get("callable")
+            keywords = transition.keywords if hasattr(transition, "keywords") else transition.kwargs
+            return (function is engine.display.transition.Dissolve and not keywords
+                    and len(transition.args) == 1 and type(transition.args[0]) in _URMN_NUMBERS
+                    and transition.args[0] >= 0)
+        if (not isinstance(expr, _urm_ast.Call) or not isinstance(expr.func, _urm_ast.Name)
+                or len(expr.args) != 1 or expr.keywords or getattr(expr, "starargs", None)
+                or getattr(expr, "kwargs", None)):
+            return False
+        known, seconds = _urmsg_literal(expr.args[0])
+        return (known and type(seconds) in _URMN_NUMBERS and seconds >= 0
+                and expr.func.id not in facts and vars(store).get(expr.func.id) is wrapper
+                and wrapper.args == (engine.display.transition.Dissolve,))
+
+    def _urmnm_stock_options(menu, facts):
+        if (menu.set or menu.arguments or _urm_builtins.any(getattr(menu, "item_arguments", ()) or ())
+                or len(menu.items) > 48 or not _urmnm_stock_presenter(menu)
+                or config.say_menu_text_filter or renpy.exports.menu is not _URMN_NATIVE_MENU
+                or renpy.display_menu is not _URMN_NATIVE_DISPLAY_MENU):
+            return ()
+        options = python_list()
+        for index, (caption, guard, block) in enumerate(menu.items):
+            if not block:
+                continue
+            if (type(caption) not in _urmsg_texts or "[" in caption or "{" in caption
+                    or config.old_substitutions and "%" in caption):
+                return ()
+            truth = True if _urmsg_no_test(guard) else _urmn_test(_urmp_parse(guard), facts)
+            if truth is None:
+                return ()
+            status = "offered" if truth else "disabled" if config.menu_include_disabled and config.menu_actions else "hidden"
+            options.append((index, status))
+        return tuple(options) if _urm_builtins.any(status == "offered" for index, status in options) else ()
+
+    def _urmnm_stock_writes(node, facts, changes):
+        if node.hide or node.store != "store":
+            return False
+        tree = _urmsg_tree(getattr(node.code, "source", u""))
+        if tree is None or len(tree.body) > 8:
+            return False
+        for statement in tree.body:
+            delta = isinstance(statement, _urm_ast.AugAssign)
+            if not delta and not (isinstance(statement, _urm_ast.Assign) and len(statement.targets) == 1):
+                return False
+            left = statement.target if delta else statement.targets[0]
+            if not isinstance(left, _urm_ast.Name) or left.id.startswith("_"):
+                return False
+            known, value = _urmsg_literal(statement.value)
+            if not known or type(value) not in _URMNM_STOCK_TYPES:
+                return False
+            before = _urmn_read(left.id, facts)
+            if delta:
+                if (type(value) not in _URMN_NUMBERS or type(before) not in _URMN_NUMBERS
+                        or not isinstance(statement.op, (_urm_ast.Add, _urm_ast.Sub))):
+                    return False
+                value = before + value if isinstance(statement.op, _urm_ast.Add) else before - value
+            facts[left.id] = value
+            if len(changes) < 12:
+                changes.append((left.id, type(before) in _URMNM_STOCK_TYPES,
+                                before if type(before) in _URMNM_STOCK_TYPES else None, value))
+        return True
+
+    def _urmnm_stock_arm(menu, index, caller, deadline):
+        node = menu.items[index][2][0]
+        facts, seen, changes = python_dict(), python_set(), python_list()
+        advances = 0
+        for visit in range(480):
+            if visit % 4 == 0 and _urmnm_canvas_clock() >= deadline:
+                break
+            node = _urmnm_route_local(node)
+            if node is None or (node, caller) in seen:
+                break
+            seen.add((node, caller))
+            kind = type(node).__name__
+            if kind == "Menu":
+                options = _urmnm_stock_options(node, facts)
+                if options:
+                    return _URMNMStockArm(index, tuple(changes), node.name, caller, advances, options)
+                break
+            if isinstance(node, renpy.ast.Say):
+                count = _urmnm_stock_says(node, facts)
+                if count is None:
+                    break
+                advances += count
+            elif kind == "Python":
+                if not _urmnm_stock_writes(node, facts, changes):
+                    break
+            elif kind == "If":
+                following = node.next
+                for guard, target in _urmnm_route_if(node):
+                    ok = True if _urmsg_is_else(guard) or guard is None else _urmn_test(_urmp_parse(guard), facts)
+                    if ok is None:
+                        following = None
+                        break
+                    if ok:
+                        following = target
+                        break
+                node = following
+                continue
+            elif kind in ("Scene", "Show", "Hide"):
+                if not _urmnm_stock_picture(node, kind, facts):
+                    break
+            elif kind == "With":
+                if not _urmnm_stock_with(node, facts):
+                    break
+            elif kind in ("Call", "Return", "Jump"):
+                if config.label_callback or getattr(renpy.config, "label_callbacks", ()):
+                    break
+                if kind == "Jump" and node.expression:
+                    break
+                node, caller = _urmnm_route_step(node, caller, kind)
+                continue
+            elif (kind not in ("Label", "Pass", "EndTranslate") or getattr(node, "parameters", None)
+                    or kind == "Label" and (config.label_callback or getattr(renpy.config, "label_callbacks", ()))):
+                break
+            node = node.next
+        return _URMNMStockArm(index, tuple(changes), None, None, None, ())
+
+    def _urmnm_stock_forecast(menu, caller, offered, selected=None):
+        # Divide the click budget between the remaining alternatives, so an
+        # opaque or long arm cannot consume the budget of its siblings.
+        end = _urmnm_canvas_clock() + .0035
+        results = python_list()
+        # A dispatched native answer can establish its own effects even if
+        # its caption's appearance was unknown. Its siblings keep their status.
+        arms = tuple(index for index, status in offered if status == "offered" or index == selected)
+        for position, index in enumerate(arms):
+            now = _urmnm_canvas_clock()
+            deadline = now + (end - now) / (len(arms) - position)
+            results.append(_urmnm_stock_arm(menu, index, caller, deadline))
+        return tuple(results)
+
+    _URMNMStockSection = _urmnm_namedtuple("URMNMStockSection", "menu caller offered branches selected")
+
+    def _urmnm_stock_section(current, caller, historical=False, offered=None):
+        """One standard fork in its actual context, with separately proved outcomes."""
+        if offered is None:
+            offered = _urmnm_route_stock_options(current)
+        if not offered:
+            return None
+        if not historical:
+            return _URMNMStockSection(current, caller, offered,
+                                      _urmnm_stock_forecast(current, caller, offered), None)
+        previous = _urmnm_route_previous(current, caller)
+        if previous is None:
+            return None
+        row, advances, forecast = previous
+        selected = row[3]
+        # Only the committed arm owns the new observation. Its sibling's
+        # guard, writes and destination always come from the original visit.
+        by_index = python_dict((arm.index, arm) for arm in forecast or ())
+        old = by_index.get(selected)
+        changes = (old.changes if old is not None and old.target == current.name
+                   and old.caller == caller and old.advances == advances else None)
+        by_index[selected] = _URMNMStockArm(selected, changes, current.name, caller, advances, offered)
+        return _URMNMStockSection(_urmnm_route_node(row[1]), row[5], row[4],
+                                  tuple(by_index[i] for i, status in row[4] if i in by_index), selected)

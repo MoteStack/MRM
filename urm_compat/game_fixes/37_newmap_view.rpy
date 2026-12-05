@@ -427,7 +427,7 @@ init 999 python:
             if stmt is None:
                 continue
             clauses = _urmnm_check_clauses(stmt)
-            if not clauses or not any(c_name in written_set for c_name, _op, _lit in clauses):
+            if not clauses or not _urm_builtins.any(c_name in written_set for c_name, _op, _lit in clauses):
                 continue
             before_dist, before_cut = _urmnm_reach_dist(step.meet, stmt)
             if before_cut:
@@ -460,7 +460,7 @@ init 999 python:
                         overall[i] = None
             if uncertain_stmt:
                 continue
-            if any(overall[i] is True for i in open_idx):
+            if _urm_builtins.any(overall[i] is True for i in open_idx):
                 place = _urmnm_place_name(index, r_site)
                 for i in open_idx:
                     if overall[i] is False and place not in lost[i]:
@@ -560,7 +560,7 @@ init 999 python:
                 bad = False
             else:
                 kind = "versions" if c.versions is not None else ("check" if not c.numbered else "choice")
-                bad = any(l.cap for l in c.lanes) or any(getattr(r, "lost", ()) for r in c.rows)
+                bad = _urm_builtins.any(l.cap for l in c.lanes) or _urm_builtins.any(getattr(r, "lost", ()) for r in c.rows)
             out.append((kind, bool(bad)))
         return tuple(out)
 
@@ -908,7 +908,7 @@ init 999 python:
         # The note speaks for the ways that stay on the line, only when every
         # way is accounted for and no lane comes back to say it instead.
         if (step.meet is not None and stay and len(stay) + len(out) == len(step.ways)
-                and all(cap is not None for _i, _w, cap in out)):
+                and _urm_builtins.all(cap is not None for _i, _w, cap in out)):
             most = max(stay, key=lambda w: w.said)
             if most.said > 0:
                 note = u"meet again after %s" % _urmnm_lines(most.said, False)
@@ -1048,7 +1048,7 @@ init 999 python:
         return u"%s" % (_urmnm_view_st().empty or u"")
 
     def urmnm_has_caps():
-        return bool(any(l.cap for c in (_urmnm_view_st().cards or ()) for l in c.lanes))
+        return bool(_urm_builtins.any(l.cap for c in (_urmnm_view_st().cards or ()) for l in c.lanes))
 
     def urmnm_legend_now(opened=()):
         return tuple(urmnm_legend(_urmnm_view_st().cards or (), opened))
@@ -1145,15 +1145,15 @@ init 999 python:
         """The marks on screen, for the legend (UX 24): "big", "short",
         "faded" in that order; a folded version is not on screen."""
         found = python_list()
-        if any(urmnm_check_split(c) for c in cards):
+        if _urm_builtins.any(urmnm_check_split(c) for c in cards):
             found.append("big")
-        if any(c.short_checks for c in cards):
+        if _urm_builtins.any(c.short_checks for c in cards):
             found.append("short")
-        has_faded = any(
+        has_faded = _urm_builtins.any(
             r.faded for at, c in enumerate(cards) for i, r in enumerate(c.rows)
             if c.versions is None or at in opened or i == c.versions[1])
         if not has_faded:
-            has_faded = any(p.faded for c in cards for p in getattr(c, "places", ()))
+            has_faded = _urm_builtins.any(p.faded for c in cards for p in getattr(c, "places", ()))
         if has_faded:
             found.append("faded")
         return found
@@ -1338,7 +1338,7 @@ init 999 python:
         labelled diamond and a box per way, no card (the user's shape
         rules, 2026-11-23)."""
         return (not card.numbered and card.versions is None and card.mark == "big"
-                and any(lane.cap is None for lane in card.lanes))
+                and _urm_builtins.any(lane.cap is None for lane in card.lanes))
 
     def urmnm_staying_rows(card):
         """The ways of a card that stay on the line (no lane of their own)."""

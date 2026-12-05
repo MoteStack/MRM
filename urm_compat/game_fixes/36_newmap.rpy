@@ -198,7 +198,7 @@ init 999 python:
         around = ((), False)
         if start is None:
             live = _urmsg_live_stack()
-            if all(site is not _URMSG_LOST for site in live):
+            if _urm_builtins.all(site is not _URMSG_LOST for site in live):
                 around = (tuple(live), not live)
         out = python_list()
         for said in _urmnm_steps_steps(node, steps, around):
@@ -223,7 +223,7 @@ init 999 python:
         sites = tuple(around[0])
         key = (id(start), limit, tuple(id(site) for site in sites), around[1])
         hit = st.steps.get(key)
-        if hit is not None and hit[0] is start and all(a is b for a, b in zip(hit[2], sites)):
+        if hit is not None and hit[0] is start and _urm_builtins.all(a is b for a, b in zip(hit[2], sites)):
             yield _URMSGDone(hit[1])
             return
         out = python_list()
@@ -252,7 +252,7 @@ init 999 python:
             if step.shape in _URMNM_ROOMS or not step.told:
                 break
             node = step.meet
-            if any(node is site for site in around[0]):
+            if _urm_builtins.any(node is site for site in around[0]):
                 # Out of a call the game is in: what is around is not known.
                 around = ((), False)
         if len(st.steps) >= 64:
@@ -308,7 +308,7 @@ init 999 python:
                         and _urmsg_returns(fact.target) is not True):
                     return True
             choice = _urmsg_choice_in(one)
-            if choice is not None and any(
+            if choice is not None and _urm_builtins.any(
                     way.go == "visit" and way.target is not None
                     and _urmsg_returns(way.target) is not True for way in choice.ways):
                 return True
@@ -330,7 +330,7 @@ init 999 python:
         if not _urmsg_pure((node,), 0):
             return True
         chain = _urmnm_chain(node)
-        if any(fact[1] is not False for fact, (kind, _c, _b) in zip(chain.ways, chain.steps)
+        if _urm_builtins.any(fact[1] is not False for fact, (kind, _c, _b) in zip(chain.ways, chain.steps)
                if kind != "tail"):
             return True
         return _urmnm_lines_apart(node, short, outer)
@@ -402,7 +402,7 @@ init 999 python:
         if not exact:
             return False
         least = min(exact)
-        if any(n is not None and n - least >= _URMNM_APART_LINES for n, _f in counts):
+        if _urm_builtins.any(n is not None and n - least >= _URMNM_APART_LINES for n, _f in counts):
             return True
         if short is None or len(exact) != len(counts) or max(exact) - least < 5:
             return False
@@ -455,7 +455,7 @@ init 999 python:
             gates = python_list(_URMNMGate(test, wanted, _urmnm_told(test, way.inside, written))
                                 for test, wanted in way.tests)
             one = _URMNMWay(way.caption, gates)
-            if step.kind == "pick" and all(not wanted for _t, wanted in way.tests):
+            if step.kind == "pick" and _urm_builtins.all(not wanted for _t, wanted in way.tests):
                 one.tail = "otherwise"
             one.start = _urmsg_way_start(choice, way)
             # A way the player picks that comes back to where the choice was
@@ -522,7 +522,7 @@ init 999 python:
             steps.append(("tail", None, u""))
             metas.append((None, -1))
             facts.append((facts[-1][0] + 1, None, frozenset(), frozenset(), frozenset()))
-        groups = python_set(fact[0] for fact in facts if any(
+        groups = python_set(fact[0] for fact in facts if _urm_builtins.any(
             f is fact for f, s in zip(facts, steps) if s[0] != "tail"))
         step = _URMNMStep("check", "check", node, "apart" if len(groups) > 1 else "one")
         step.states = (steps, facts)
@@ -543,7 +543,7 @@ init 999 python:
             starts.append(one.start)
             ways.append(one)
         step.ways = tuple(ways)
-        told = not (chain.lost or chain.cut) and all(s is not None for s in starts)
+        told = not (chain.lost or chain.cut) and _urm_builtins.all(s is not None for s in starts)
         if step.chain == "one":
             step.versions = _urmsg_versions(
                 node, python_list(((cond, True),) if kind == "gate" else ()
@@ -558,7 +558,7 @@ init 999 python:
 
         if kind != "tail" or at >= len(facts):
             return "otherwise"
-        if any(leaves is not True for _g, leaves, _b, _w, _r in facts[:at]):
+        if _urm_builtins.any(leaves is not True for _g, leaves, _b, _w, _r in facts[:at]):
             return "then"
         return "otherwise"
 
@@ -586,8 +586,8 @@ init 999 python:
             way.changes, way.quiet, way.whole = _urmnm_changes(way, node, step.meet, checked)
             if way.changes is None or not way.whole:
                 flavour = None
-            elif flavour is not None and any(c.read is not False for c in way.changes):
-                if any(c.read is True for c in way.changes):
+            elif flavour is not None and _urm_builtins.any(c.read is not False for c in way.changes):
+                if _urm_builtins.any(c.read is True for c in way.changes):
                     flavour = False
                 elif flavour is True:
                     flavour = None
@@ -670,7 +670,7 @@ init 999 python:
                     gate.told = told
                     gate.uncertain = not told or state == "unknown"
                     _urmnm_gate_now(gate)
-            if any(state == "unknown" for state, _n, _t in states):
+            if _urm_builtins.any(state == "unknown" for state, _n, _t in states):
                 return
             for way, (state, _number, _told) in zip(step.ways, states):
                 way.lit = state == "runs"
@@ -686,7 +686,7 @@ init 999 python:
                 elif gate.holds is not gate.wanted and is_open is not None:
                     is_open = False
             opens.append(is_open)
-        if not step.told or any(o is None for o in opens):
+        if not step.told or _urm_builtins.any(o is None for o in opens):
             return
         for way, is_open in zip(step.ways, opens):
             way.lit = is_open is True
@@ -785,7 +785,7 @@ init 999 python:
         group = None
         for one, way, (node, _arm) in zip(chain.steps, chain.ways, chain.meta):
             if node is not None and way[0] != group:
-                if any(node is other for other in seen):
+                if _urm_builtins.any(node is other for other in seen):
                     break
                 seen.append(node)
                 group = way[0]

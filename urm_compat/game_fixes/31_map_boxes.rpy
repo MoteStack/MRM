@@ -361,5 +361,5 @@
         # One diamond for every check here that only changes lines, drawn
         # AFTER the chips: in front of one it read as that chip's check.
         _urmm_check_badge(box)
-        box.gain = box.gain or any(c[1] == "gain" for c in box.chips)
+        box.gain = box.gain or _urm_builtins.any(c[1] == "gain" for c in box.chips)
 

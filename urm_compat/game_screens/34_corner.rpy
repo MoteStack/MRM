@@ -2,7 +2,6 @@
 # distinct. Buttons here only consume input over the card.
 screen urm_corner():
     zorder -1
-    default _urmcAt = None
     $ pointed = GetTooltip("urm_corner")
     $ cards = urm_corner_view()
     $ edge = _urmn_px(12)
@@ -64,7 +63,7 @@ screen urm_corner():
                                 if card[0] == (minimized if minimized in kinds else kinds[0]):
                                     use urm_corner_restore(card, pointed)
                         else:
-                            use urm_corner_card(card, beside, _urmcAt, pointed)
+                            use urm_corner_card(card, beside, pointed)
 
 screen urm_corner_restore(card, pointed):
     $ label = "Expand notifications"
@@ -101,7 +100,7 @@ screen urm_corner_restore(card, pointed):
             add urmk_pill(urmk_colour("notice-restore-fill"), pad)
             add tip align (0.5, 0.5)
 
-screen urm_corner_card(card, beside, marked, pointed):
+screen urm_corner_card(card, beside, pointed):
     $ kind, width, height, header_h, body_h, viewport_h, full_h, header, body, footer = card
     $ note_key = _urmm_note_key(kind)
     $ glass, (left, top, right, bottom) = _urmn_shell()
@@ -125,7 +124,7 @@ screen urm_corner_card(card, beside, marked, pointed):
             action NullAction()
         fixed:
             xysize (width, header_h)
-            use urm_corner_parts(header, kind, beside, note_key, marked, pointed)
+            use urm_corner_parts(header, kind, beside, note_key, pointed)
         if viewport_h < body_h - header_h:
             viewport:
                 xysize (width, viewport_h)
@@ -134,17 +133,17 @@ screen urm_corner_card(card, beside, marked, pointed):
                 mousewheel True
                 fixed:
                     xysize (width, body_h - header_h)
-                    use urm_corner_parts(body, kind, beside, note_key, marked, pointed, -header_h)
+                    use urm_corner_parts(body, kind, beside, note_key, pointed, -header_h)
         else:
             fixed:
                 xysize (width, body_h)
-                use urm_corner_parts(body, kind, beside, note_key, marked, pointed)
+                use urm_corner_parts(body, kind, beside, note_key, pointed)
         fixed:
             ypos (height - (full_h - body_h))
             xysize (width, full_h - body_h)
-            use urm_corner_parts(footer, kind, beside, note_key, marked, pointed)
+            use urm_corner_parts(footer, kind, beside, note_key, pointed)
 
-screen urm_corner_parts(parts, kind, beside, note_key, marked, pointed, offset=0):
+screen urm_corner_parts(parts, kind, beside, note_key, pointed, offset=0):
     for keyed index keyed[0] in enumerate(parts):
         $ item = keyed[1]
         if item[0] == "box":
@@ -199,7 +198,6 @@ screen urm_corner_parts(parts, kind, beside, note_key, marked, pointed, offset=0
         else:
             $ _cmd, _kind, at, accepted, x, y, queued, action_word = item
             $ tip = _urmn_row_tip(kind, at)
-            $ showing = queued or marked == (kind, at) or pointed == tip
             $ w, h, baseline, word = _urmn_text(action_word, "tool")
             $ command = Function(_urmn_cancel_take, accepted, at) if queued else Function(urm_corner_take, kind, at, accepted)
             button:
@@ -211,9 +209,8 @@ screen urm_corner_parts(parts, kind, beside, note_key, marked, pointed, offset=0
                 tooltip urmk_tip_words(tip)
                 padding (0, 0)
                 hover_background urmk_colour("notice-row-hover")
-                action (command if showing else NullAction())
-                if showing:
-                    add word
+                action command
+                add word
 
 
 screen urm_corner_mute(notification, title, cue):

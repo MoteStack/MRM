@@ -36,7 +36,7 @@ init 999 python:
         if (filename.startswith(("renpy/", "common/", "urmplus/", "game/urmplus/"))
                 or filename in ("_urmfix_hyperlink.rpy", "_urmfix_screens.rpy")):
             return False
-        return isinstance(node, renpy.ast.Say) or any(
+        return isinstance(node, renpy.ast.Say) or _urm_builtins.any(
             isinstance(part, renpy.ast.Say) for part in getattr(node, "block", ()))
 
     _urmqc_seen_translation = getattr(renpy.exports, "seen_translation", None)
