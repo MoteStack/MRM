@@ -608,12 +608,29 @@ init 999 python:
                     rows.append(r)
             elif isinstance(node, ast.While):
                 rows.append(_urmp_row(index, node, "loop", node.condition, node.block))
+    def _urmp_check_needs_safe_reads(row):
+        # A helper-bearing branch is proved as one ordered chain. Its earlier
+        # clauses must meet the same safety boundary as the selected clause.
+        return _urm_builtins.any(_urmp_condition_needs_safe_reads(test) for test in row.earlier + (row.cond,))
+
     def _urmp_check_state(row, name, value):
         """The selected branch of this check, evaluated in source order.
 
         The answer concerns this occurrence at the given values. Earlier
         game statements, future choices and custom menus can change it.
         """
+        if not _urmp_check_needs_safe_reads(row):
+            return _urmp_legacy_check_state(row, name, value)
+        for prior in row.earlier:
+            result = _urmp_condition(_urmp_parse(prior), name, value, True)
+            if result is _URMP_UNK:
+                return None
+            if result:
+                return False
+        own = _urmp_condition(_urmp_parse(row.cond), name, value, True)
+        return None if own is _URMP_UNK else _urm_test_builtins.bool(own)
+
+    def _urmp_legacy_check_state(row, name, value):
         own = _urmp_ev(_urmp_parse(row.cond), name, value)
         if own is not _URMP_UNK and not own:
             return False
@@ -629,9 +646,10 @@ init 999 python:
     def _urmp_blocking_value(row, name, value):
         """A known false simple requirement beside the one being edited."""
         _tree, _mine, others = _urmp_atoms(row.cond, name)
+        safe_reads = _urmp_check_needs_safe_reads(row)
         for atom in others:
             other = _urmi_name(atom)
-            if other and _urmp_ev(atom, name, value) is False:
+            if other and _urmp_condition(atom, name, value, safe_reads) is False:
                 return u"%s is false" % _urmm_pretty(other)
         return None
 

@@ -191,11 +191,12 @@ init 1999 python:
     # (row 2) a verdict, as 85_alerts draws them
     probe_names = [u"Elena love"]
 
-    def urmal_view(report=None):
-        return (u"Elena love checked in Chapter 4",
+    def urmal_view(report=None, include_groups=False):
+        view = (u"Elena love checked in Chapter 4",
                 [(u'The choice "Walk her home" needs it', u"you have 1, needs 3", "loss"),
                  (u"Elena knows the secret", u"passes: what it gates plays now", "gain")],
                 True, probe_names)
+        return view + (report[0] if report else (),) if include_groups else view
 
     def urmal_close():
         pass
@@ -777,7 +778,7 @@ init 1999 python:
                   held == [True, False, True, False, True, False], repr(held))
 
             # ---- a list built as far as it is scrolled (16_kit, _URMKRows):
-            # the Flags list and the code view's lines
+            # the Flags list
             was_restart = renpy.restart_interaction
             try:
                 renpy.restart_interaction = lambda: None
@@ -795,8 +796,9 @@ init 1999 python:
                 renpy.restart_interaction = was_restart
             check("a list builds its first rows, more near its end up to its most, from its first again when opened",
                   grown == [40, 40, 80, 120, 120, 40, 0], repr(grown))
-            check("the code view's lines are such a list", urmk_code_adj is URMK_CODE_ROWS.adj
-                  and urmk_code_room() == URMK_CODE_ROOM, repr(urmk_code_room()))
+            code_rows = _URMKCodeRows(2 * URMK_CODE_ROOM, (0, 0), {})
+            check("the code view mounts the first window of lines",
+                  code_rows.start == 0 and code_rows.room() == URMK_CODE_ROOM, repr(code_rows.room()))
 
             # ---- what a feature says on the button (_urm_status, the
             # user's b): the button in its tone, a badge on its corner, the

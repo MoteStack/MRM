@@ -14,7 +14,7 @@ init 999 python:
     # name is True in a game; the comparisons with the frozen readers turn
     # them off): a test that calls a function is never run to see whether
     # it holds. A call can do anything - roll the game's dice, count a
-    # visit - so every display says "cannot tell" instead (the user's pick,
+    # visit. Read only what is proved without running it (the user's pick,
     # 2026-11-20).
     _URMSG_FIX_CALLS = True
 
@@ -62,6 +62,122 @@ init 999 python:
         _URM_CALLS[text] = found
         return found
 
+    # The condition reader uses exact primitives in both live and projected state.
+    # The snapshot's None key marks a point after an unknown state change.
+    # Ren'Py 7 can expose future's compatibility module as "builtins". The
+    # parser and the game's store values use the native Python 2 types.
+    try:
+        import __builtin__ as _urm_test_builtins
+        _URM_TEST_NUMBERS = (_urm_test_builtins.int, _urm_test_builtins.long, _urm_test_builtins.float)
+    except ImportError:
+        import builtins as _urm_test_builtins
+        _URM_TEST_NUMBERS = (_urm_test_builtins.int, _urm_test_builtins.float)
+    _URM_TEST_PRIMITIVES = _URM_TEST_NUMBERS + _urmsg_texts + (_urm_test_builtins.bool, _urm_test_builtins.type(None))
+    _URM_TEST_UNKNOWN = python_object()
+
+    def _urm_test_primitive(value):
+        kind = _urm_test_builtins.type(value)
+        return value if _urm_test_builtins.any(kind is allowed for allowed in _URM_TEST_PRIMITIVES) else _URM_TEST_UNKNOWN
+
+    def _urm_test_singleton_identity(left, right):
+        # An AST literal can be a different object from one in compiled
+        # game code. A singleton has the same identity in both.
+        return _urm_test_builtins.any(left is item or right is item for item in (None, True, False))
+
+    def _urm_test_name(node):
+        if isinstance(node, _urm_ast.Name):
+            return _urmsg_name(node)
+        if isinstance(node, _urm_ast.Attribute) and isinstance(node.value, _urm_ast.Name):
+            if node.value.id == "store":
+                return node.attr
+        return None
+
+    def _urm_test_read(name, snapshot, deps=None):
+        if name is None:
+            return _URM_TEST_UNKNOWN
+        if name in snapshot:
+            return _urm_test_primitive(snapshot[name])
+        if None in snapshot:
+            return _URM_TEST_UNKNOWN
+        value = _urm_test_primitive(_urm_test_builtins.vars(renpy.store).get(name, _URM_TEST_UNKNOWN))
+        if deps is not None and value is not _URM_TEST_UNKNOWN and len(deps) < 200:
+            deps[name] = value
+        return value
+
+    def _urm_test_truth(node, snapshot):
+        # Short circuit even for unsupported expressions: an earlier operand
+        # might change the store if played by the engine.
+        value = _urm_test_value(node, snapshot)
+        return None if value is _URM_TEST_UNKNOWN else _urm_test_builtins.bool(value)
+
+    def _urm_test_inline(node):
+        """A call of a verified one-line helper read as the test it returns
+        (_urmsg_helper_test); any other node as it is."""
+        if isinstance(node, _urm_ast.Call):
+            inner = _urmsg_helper_test(node)
+            if inner is not None:
+                return inner
+        return node
+
+    def _urm_test_value(node, snapshot, deps=None):
+        node = _urm_test_inline(node)
+        known, value = _urmsg_literal(node)
+        if known:
+            return _urm_test_primitive(value)
+        name = _urm_test_name(node)
+        if name is not None:
+            return _urm_test_read(name, snapshot, deps)
+        try:
+            if isinstance(node, _urm_ast.BoolOp):
+                conjunction = isinstance(node.op, _urm_ast.And)
+                for child in node.values:
+                    value = _urm_test_value(child, snapshot, deps)
+                    if value is _URM_TEST_UNKNOWN or _urm_test_builtins.bool(value) != conjunction:
+                        return value
+                return value
+            if isinstance(node, _urm_ast.UnaryOp):
+                value = _urm_test_value(node.operand, snapshot, deps)
+                if value is _URM_TEST_UNKNOWN:
+                    return value
+                if isinstance(node.op, _urm_ast.Not):
+                    return not value
+                if _urm_test_builtins.type(value) in _URM_TEST_NUMBERS:
+                    if isinstance(node.op, _urm_ast.USub):
+                        return -value
+                    if isinstance(node.op, _urm_ast.UAdd):
+                        return value
+            if isinstance(node, _urm_ast.Compare):
+                current = _urm_test_value(node.left, snapshot, deps)
+                if current is _URM_TEST_UNKNOWN:
+                    return current
+                for op, next_node in zip(node.ops, node.comparators):
+                    compare = _URMP_CMP.get(_urm_test_builtins.type(op))
+                    if compare is None:
+                        return _URM_TEST_UNKNOWN
+                    other = _urm_test_value(next_node, snapshot, deps)
+                    if other is _URM_TEST_UNKNOWN:
+                        return _URM_TEST_UNKNOWN
+                    if isinstance(op, (_urm_ast.Is, _urm_ast.IsNot)) and not _urm_test_singleton_identity(current, other):
+                        return _URM_TEST_UNKNOWN
+                    if not compare(current, other):
+                        return False
+                    current = other
+                return True
+            if isinstance(node, _urm_ast.IfExp):
+                cond = _urm_test_value(node.test, snapshot, deps)
+                if cond is not _URM_TEST_UNKNOWN:
+                    return _urm_test_value(node.body if cond else node.orelse, snapshot, deps)
+            if isinstance(node, _urm_ast.BinOp):
+                left = _urm_test_value(node.left, snapshot, deps)
+                right = _urm_test_value(node.right, snapshot, deps)
+                op = _urm_test_builtins.type(node.op)
+                if _urm_test_builtins.type(left) in _URM_TEST_NUMBERS and _urm_test_builtins.type(right) in _URM_TEST_NUMBERS and op in (
+                        _urm_ast.Add, _urm_ast.Sub, _urm_ast.Mult, _urm_ast.FloorDiv):
+                    return _urm_test_primitive(_URMP_BIN[op](left, right))
+        except (ArithmeticError, TypeError, ValueError):
+            return _URM_TEST_UNKNOWN
+        return _URM_TEST_UNKNOWN
+
     def _urm_truth(expression):
         """
         Whether a condition holds right now, or None if that cannot be said:
@@ -69,9 +185,10 @@ init 999 python:
 
         A test that calls a function is not run (_URMSG_FIX_CALLS): a flag
         test the flags reading knows is read from its collection instead
-        (_urm_flag_truth, 61_now_values), and any other call cannot be told. A test is worked out the way
-        Ren'Py works out the game's own tests (renpy.python.py_eval), so it
-        reads the same in a Python 2 game.
+        (_urm_call_truth, 61_now_values). A verified one-line helper is read
+        through its return expression. An opaque call leaves the answer
+        unknown if Python would reach it. The existing no-call path uses
+        Ren'Py's evaluator, including the engine's device tests.
 
         BaseException is caught, not Exception: this runs while the overlay is
         being built, and a game condition that calls sys.exit would otherwise
@@ -83,7 +200,7 @@ init 999 python:
             if _URMSG_FIX_CALLS:
                 calls = _urm_calls(text)
                 if calls is True:
-                    return _urm_flag_truth(text)
+                    return _urm_call_truth(text)
                 if calls is None:
                     return None
             return bool(renpy.python.py_eval(text))
@@ -144,6 +261,28 @@ init 999 python:
         if node is not None and _urmsg_kind(node) == _URMSG_K_MENU:
             return node
         return None
+
+    def _urm_file_can_save(page, number):
+        """The engine's own permission to write a slot."""
+        try:
+            return bool(renpy.is_sensitive(FileSave(int(number), page=page, confirm=False)))
+        except Exception:
+            return False
+
+    _urm_choice_slot_check = None
+
+    def _urm_choice_slot_check_add(check):
+        """Saves supplies the availability of a fresh slot."""
+        global _urm_choice_slot_check
+        _urm_choice_slot_check = check
+
+    def _urm_choice_can_save():
+        """A live menu the engine can keep in a new slot."""
+        context = renpy.game.context()
+        return (context.rollback and not store._in_replay
+                and getattr(context.info, "_current_interact_type", None) == "menu"
+                and _urm_menu_here() is not None and _urm_file_can_save("1", 1)
+                and _urm_choice_slot_check is not None and _urm_choice_slot_check())
 
     def _urm_choice_here():
         """The choice the game is on, in any shape (_urmsg_choice: a menu, a

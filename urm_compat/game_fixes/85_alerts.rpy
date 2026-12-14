@@ -39,15 +39,19 @@ init 999 python:
         if name in marks:
             marks.remove(name)
             words = "MRM: no longer alerting for %s"
+            receipt = "MRM: Alert removed"
         else:
             marks.append(name)
             words = "MRM: you will be alerted when the game checks %s"
+            receipt = "MRM: Alert set"
         try:
             _urm_setting_set("urmcAlerts", marks)
         except Exception as error:
             renpy.notify("MRM: could not save the alert (%s)" % (error,))
             return
-        renpy.notify(words % name)
+        # The game's own notification screen may interpolate plain text.
+        # The MRM alert banner is where we can show the tag literally.
+        renpy.notify(receipt if _urm_var_tag(name) is not None else words % name)
         renpy.restart_interaction()
 
     def _urmal_tests(index, node):
@@ -122,7 +126,7 @@ init 999 python:
                 else:
                     verdict, tone = u"shown", "gain"
             else:
-                what = _urmw_corner_fallback(cond, hide_locations=True)
+                what = _urmw_corner_parts(cond, hide_locations=True)
                 if selected is None:
                     verdict, tone = u"can't tell", "plain"
                 elif arm == selected:
@@ -141,10 +145,10 @@ init 999 python:
                     verdict = urm_goal_words(cond, direct=True) or verdict
             rows.append((what, verdict, tone))
 
-        words = u", ".join(urmal_name_words(name, escape_tags=False) for name in named)
-        head = (u"%s checked near %s" % (words, cue) if cue else u"The game checked %s" % words)
         groups, was_stopped = _urmal_banner()
-        group = (head, tuple(rows), tuple(named))
+        # Screen arguments may be saved. Keep canonical names, captured
+        # wording parts and verdicts as plain values, never ASTs or actions.
+        group = ("names", cue, tuple(rows), tuple(named))
         if group not in groups:
             groups += (group,)
         renpy.show_screen("urmal_alert", (groups, was_stopped or stopped), _layer=_urmi_layer)
@@ -296,11 +300,32 @@ init 999 python:
 
     config.after_load_callbacks.append(urmal_close)
 
-    def urmal_view(report=None):
+    def _urmal_head(cue, names):
+        words = u", ".join(urmal_name_words(name, escape_tags=False) for name in names)
+        return u"%s checked near %s" % (words, cue) if cue else u"The game checked %s" % words
+
+    def _urmal_display_group(group, tags):
+        if len(group) == 3:
+            head, rows, names = group
+            # Older rows have no operand identities, including for values
+            # that were never marked. A tag may apply anywhere in the text.
+            if tags:
+                rows = tuple((u"Game check", verdict, tone) for _words, verdict, tone in rows)
+                if _urm_builtins.any(name in tags for name in names):
+                    head = _urmal_head(None, names)
+            return head, rows, names
+        _format, cue, rows, names = group
+        shown = tuple((what if isinstance(what, _urmsg_texts) else _urmw_corner_words(what, tags=tags), verdict, tone)
+                      for what, verdict, tone in rows)
+        return _urmal_head(cue, names), shown, names
+
+    def urmal_view(report=None, include_groups=False):
         """What the banner shows: (headline, rows, whether a skip stopped,
         the names it is about)."""
 
         groups, stopped = _urmal_banner() if report is None else report
+        tags = _urm_var_tags()
+        groups = tuple(_urmal_display_group(group, tags) for group in groups)
         names = python_list()
         rows = python_list()
         for _head, group_rows, group_names in groups:
@@ -309,10 +334,14 @@ init 999 python:
                 if name not in names:
                     names.append(name)
         head = groups[0][0] if len(groups) == 1 else u"The game checked marked values" if groups else u""
-        return head, rows, stopped, names
+        view = (head, rows, stopped, names)
+        return view + (groups,) if include_groups else view
 
     def urmal_name_words(name, escape_tags=True):
         """Say a marked name as it appears to the player."""
+        tag = _urm_var_tag(name)
+        if tag is not None:
+            return tag.replace(u"{", u"{{") if escape_tags else tag
         if '"' in name or "'" in name:
             try:
                 if _urmw_has_location(_urmsg_parse(name, "eval").body):

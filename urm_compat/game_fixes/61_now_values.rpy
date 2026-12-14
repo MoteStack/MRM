@@ -204,6 +204,25 @@ init 999 python:
 
         return _URMP_UNK
 
+    def _urmp_len_call(node):
+        return (isinstance(node.func, _urmi_ast.Name) and node.func.id == "len" and len(node.args) == 1
+                and not (node.keywords or getattr(node, "starargs", None) or getattr(node, "kwargs", None)))
+
+    def _urmp_condition_needs_safe_reads(text):
+        """Whether a branch contains a call beyond the panel's legacy readers."""
+        if not _urm_calls(text):
+            return False
+        tree = _urmp_parse(text)
+        return tree is not None and _urm_builtins.any(
+                isinstance(part, _urmi_ast.Call) and _urmfl_name_of(part) is None and not _urmp_len_call(part)
+                for part in _urmi_ast.walk(tree))
+
+    def _urmp_condition(tree, target, candidate, safe_reads):
+        if safe_reads:
+            result = _urm_test_value(tree, {target: candidate}, _urmp_state().get("deps"))
+            return _URMP_UNK if result is _URM_TEST_UNKNOWN else result
+        return _urmp_ev(tree, target, candidate)
+
     def _urmp_value(name):
         if _urmfl_record(name) is not None:
             value = urmfl_is_on(name)
@@ -289,23 +308,18 @@ init 999 python:
         except Exception:
             return None
 
-    def _urm_flag_truth(text):
-        """
-        A test whose only calls are flag tests the flags reading knows -
-        true("x"), on_path("x") - worked out from the collections, without
-        calling anything. None when any other call is in it, or when it
-        cannot be told. Asked by _urm_truth (13_now) for a test with a call.
-        """
+    def _urm_call_truth(text):
+        """Read a condition containing calls without running its helpers."""
 
         tree = _urmp_parse(text)
         if tree is None:
             return None
         for node in _urm_ast.walk(tree):
             if isinstance(node, _urm_ast.Call) and _urmfl_name_of(node) is None:
-                return None
+                return _urm_test_truth(tree, python_dict())
         value = _urmp_ev(tree)
         if value is _URMP_UNK:
-            return None
+            return _urm_test_truth(tree, python_dict())
         return bool(value)
 
 # ---------------------------------------------------------------------------

@@ -1075,6 +1075,109 @@
             return None
         return best[1]
 
+    # ---- a game helper read, never run: the verified def behind `f()`
+    #
+    # _urmsg_def_of finds a def by its nearest name; that alone does not
+    # establish what a call returns. These match the live function's own
+    # compiled code against exactly one authored def, so the words and
+    # answers read from it are the function's.
+
+    def _urmsg_same_code(a, b):
+        return _urm_builtins.all(getattr(a, field) == getattr(b, field)
+                   for field in ("co_code", "co_names", "co_consts", "co_varnames",
+                                 "co_freevars", "co_cellvars", "co_argcount"))
+
+    def _urmsg_helper_source(fn):
+        """Reconcile the direct live function with a unique authored block.
+        A nearest-name or basename match alone does not establish a return."""
+        code = fn.__code__
+        sources = _urmsg_defs().get(_urmsg_file(code.co_filename), ())
+        found = None
+        for line, source in sources:
+            if not line <= code.co_firstlineno < line + source.count(u"\n") + 1:
+                continue
+            tree = _urmsg_tree(source)
+            if tree is None:
+                continue
+            for stmt in tree.body:
+                if _urmsg_kind_of(stmt) != "FunctionDef" or stmt.name != code.co_name:
+                    continue
+                if line + stmt.lineno - 1 != code.co_firstlineno or stmt.decorator_list:
+                    continue
+                try:
+                    compiled = renpy.python.py_compile(source, "exec", code.co_filename, line, cache=False)
+                except Exception:
+                    continue
+                if _urm_builtins.any(type(inner) is type(code) and inner.co_name == stmt.name and
+                       _urmsg_same_code(inner, code) for inner in compiled.co_consts):
+                    if found is not None:
+                        return None
+                    found = stmt
+        return found
+
+    def _urmsg_bound_function(node):
+        """The currently bound, direct zero-argument game function `f()` calls."""
+        if _urmsg_kind_of(node) != "Call" or _urmsg_kind_of(node.func) != "Name":
+            return None
+        if node.args or node.keywords or getattr(node, "starargs", None) or getattr(node, "kwargs", None):
+            return None
+        bindings = vars(renpy.store)
+        fn = bindings.get(node.func.id)
+        if type(fn) is not _urmsg_types.FunctionType or _urmsg_game_fn(fn) is not fn:
+            return None
+        code = fn.__code__
+        if (fn.__globals__ is not bindings or fn.__closure__ or
+                "__wrapped__" in fn.__dict__ or fn.__name__ != node.func.id
+                or code.co_argcount or getattr(code, "co_kwonlyargcount", 0)
+                or code.co_flags & (_urmsg_inspect.CO_VARARGS | _urmsg_inspect.CO_VARKEYWORDS)):
+            return None
+        return fn
+
+    def _urmsg_bound_body(node):
+        """The verified def's statements behind `f()`, or None."""
+        fn = _urmsg_bound_function(node)
+        found = _urmsg_helper_source(fn) if fn is not None else None
+        return found.body if found is not None else None
+
+    # Code object -> the test its one line returns, or False. The script's
+    # helpers are a fixed set once the game has started.
+    _URMSG_HELPER_TESTS = python_dict()
+    _URMSG_HELPER_SCOPES = frozenset(("Call", "Lambda", "ListComp", "SetComp", "DictComp",
+                                      "GeneratorExp", "NamedExpr"))
+
+    def _urmsg_helper_test(node):
+        """The test `f()` stands for when the game's own f is one line,
+        `return <test>`, and that test calls nothing and opens no scope of
+        its own: what it reads are the game's store names, as if the test
+        were written where f() is (Blossom of Pleasure's filter checks).
+        None for anything else. Read, never run."""
+        fn = _urmsg_bound_function(node)
+        if fn is None:
+            return None
+        code = fn.__code__
+        hit = _URMSG_HELPER_TESTS.get(code)
+        if hit is None:
+            # The graph's own reading of the def, kept for every function,
+            # tells a one-line helper apart first; only that one pays for
+            # the exact match, which compiles its whole block.
+            hit = False
+            if _urmsg_one_line_test(_urmsg_def_of(fn)) is not None:
+                found = _urmsg_helper_source(fn)
+                hit = _urmsg_one_line_test(found) or False
+            _URMSG_HELPER_TESTS[code] = hit
+        return hit or None
+
+    def _urmsg_one_line_test(fdef):
+        """The test of a def whose body is `return <test>` alone, the test
+        calling nothing and opening no scope of its own; else None."""
+        body = fdef.body if fdef is not None else None
+        if (body and len(body) == 1 and _urmsg_kind_of(body[0]) == "Return"
+                and body[0].value is not None
+                and not _urm_builtins.any(_urmsg_kind_of(part) in _URMSG_HELPER_SCOPES
+                                          for part in _urmsg_pyast.walk(body[0].value))):
+            return body[0].value
+        return None
+
     def _urmsg_engine_file(name):
         """True for a script file that is not the game's: the engine's own
         the URM+ archive, and scripts from old URM installs."""

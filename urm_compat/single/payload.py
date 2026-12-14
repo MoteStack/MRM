@@ -284,6 +284,9 @@ def ready_engine(renpy):
     if READY:
         return
 
+    # Native bootstrap loads this first. Ren'Py 8.4.1 reads it while
+    # importing config inside import_all().
+    __import__("renpy.error")
     renpy.import_all()
     renpy.sl2.slparser.init()
 

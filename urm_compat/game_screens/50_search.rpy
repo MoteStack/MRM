@@ -188,7 +188,7 @@ screen urmcp_delete(path, width, wide=False):
         if urmcp_deleting() == path:
             vbox:
                 spacing urmk_px(12)
-                add urmk_word(urmcp_delete_words(path), style='urmk_s', color=urmk_tone_ink('loss'), xmaximum=width)
+                add urmk_word(urmcp_delete_words(path).replace(u'{', u'{{'), style='urmk_s', color=urmk_tone_ink('loss'), xmaximum=width)
                 hbox:
                     spacing urmk_px(12)
                     use urmk_button(u'Delete', Function(urmcp_delete_yes), 'plain', 'small', u'')
@@ -553,7 +553,7 @@ screen urmcp_page_var(row, cols):
                             use urmk_chip(urmcp_fit(_urmcpNote[0], 'urmk_s_medium', cols[2] - urmk_px(40)), _urmcpNote[1])
 
 # A line, a choice, a label or a flag on the full page.
-screen urmcp_page_text(key, words, note, cols, quoted=True):
+screen urmcp_page_text(key, words, note, cols, quoted=True, dialogue=False):
     $ _urmcpOn = urmcp_selected() == key
     button:
         style 'urmk_button'
@@ -563,16 +563,24 @@ screen urmcp_page_text(key, words, note, cols, quoted=True):
         xpadding urmk_px(24)
         ysize urmk_px(64)
         action Function(urmcp_select, key)
-        hbox:
-            yalign 0.5
-            fixed:
-                xsize (cols[0] + cols[1])
-                ysize urmk_px(64)
-                add urmk_word(urmcp_fit((u'\u201c%s\u201d' % words) if quoted else words, 'urmk_m', cols[0] + cols[1] - urmk_px(24)), style='urmk_m', yalign=0.5)
-            fixed:
-                xsize cols[2]
-                ysize urmk_px(64)
-                add urmk_word(urmcp_fit(note, 'urmk_s', cols[2] - urmk_px(16)), style='urmk_s', color=urmk_colour('ink-muted'), yalign=0.5)
+        $ _urmcpResultWords = (u'\u201c%s\u201d' % words) if quoted else words
+        if dialogue:
+            vbox:
+                yalign 0.5
+                spacing urmk_px(2)
+                add urmk_word(urmcp_fit(_urmcpResultWords, 'urmk_m', cols[3] - urmk_px(48)), style='urmk_m')
+                add urmk_word(urmcp_fit(note, 'urmk_s', cols[3] - urmk_px(48)), style='urmk_s', color=urmk_colour('ink-muted'))
+        else:
+            hbox:
+                yalign 0.5
+                fixed:
+                    xsize (cols[0] + cols[1])
+                    ysize urmk_px(64)
+                    add urmk_word(urmcp_fit(_urmcpResultWords, 'urmk_m', cols[0] + cols[1] - urmk_px(24)), style='urmk_m', yalign=0.5)
+                fixed:
+                    xsize cols[2]
+                    ysize urmk_px(64)
+                    add urmk_word(urmcp_fit(note, 'urmk_s', cols[2] - urmk_px(16)), style='urmk_s', color=urmk_colour('ink-muted'), yalign=0.5)
 
 screen urmcp_page_rows(cols):
     $ _urmcpPill = urmcp_state_pill()
@@ -597,9 +605,9 @@ screen urmcp_page_rows(cols):
                     $ _urmcpKey, _urmcpWords, _urmcpNote = _urmcpItem
                     use urmcp_page_text(_urmcpKey, _urmcpWords, _urmcpNote, cols)
             if _urmcpPill in ('all', 'lines'):
-                for _urmcpItem index _urmcpItem[0] in urmcp_line_rows('lines'):
+                for _urmcpItem index _urmcpItem[0] in urmcp_line_rows('lines', scene_name=False):
                     $ _urmcpKey, _urmcpWords, _urmcpNote = _urmcpItem
-                    use urmcp_page_text(_urmcpKey, _urmcpWords, _urmcpNote, cols)
+                    use urmcp_page_text(_urmcpKey, _urmcpWords, _urmcpNote, cols, dialogue=True)
             if _urmcpPill == 'labels':
                 for _urmcpItem index _urmcpItem[0] in urmcp_label_rows():
                     $ _urmcpKey, _urmcpWords, _urmcpNote = _urmcpItem
@@ -741,10 +749,12 @@ screen urmcp_kept(width):
 # The detail panel: the selected row in words, and what can be done.
 screen urmcp_detail(width):
     $ _urmcpSel = urmcp_selected()
+    $ _urmcpRoute = urmcp_route_words(_urmcpSel)
     vbox:
         xsize width
         spacing urmk_px(16)
-        add urmk_word("SELECTED", style='urmk_s_medium', color=urmk_colour('ink-muted'))
+        if _urmcpRoute is None:
+            add urmk_word("SELECTED", style='urmk_s_medium', color=urmk_colour('ink-muted'))
         if _urmcpSel is None:
             add urmk_word("Pick a row to see where the story checks it.", style='urmk_m', color=urmk_colour('ink-muted'))
         elif urmcp_is_var(_urmcpSel):
@@ -780,9 +790,35 @@ screen urmcp_detail(width):
             use urmcp_delete(_urmcpSel, width, True)
         else:
             $ _urmcpWords, _urmcpNote = urmcp_other(_urmcpSel)
-            add urmk_word(_urmcpWords, style='urmk_l')
-            add urmk_word(_urmcpNote, style='urmk_m', color=urmk_colour('ink-muted'))
-            use urmcp_replay_action(_urmcpSel)
+            if _urmcpRoute is None:
+                add urmk_word(_urmcpWords, style='urmk_l')
+                add urmk_word(_urmcpNote, style='urmk_m', color=urmk_colour('ink-muted'))
+                use urmcp_replay_action(_urmcpSel)
+            else:
+                use urmcp_dialogue_detail(_urmcpSel, _urmcpWords, _urmcpRoute, width)
+
+screen urmcp_dialogue_detail(key, words, route, width):
+    $ _urmcpVerdict, _urmcpTone, _urmcpChoice, _urmcpShow = route
+    $ _urmcpReplay = urmcp_replay_offer(key)
+    if urmcp_route_waiting():
+        add urmk_worker_pump(urmcp_route_waiting)
+    vbox:
+        spacing urmk_px(12)
+        add urmk_word(words, style='urmk_l', language='unicode', layout='greedy', xmaximum=width)
+        use urmk_chip(_urmcpVerdict, _urmcpTone, room=width)
+        if _urmcpChoice:
+            vbox:
+                spacing urmk_px(3)
+                add urmk_word("Next choice", style='urmk_s', color=urmk_colour('ink-muted'))
+                add urmk_word(_urmcpChoice, style='urmk_m_medium', language='unicode', layout='greedy', xmaximum=width)
+        if _urmcpShow or _urmcpReplay:
+            hbox:
+                box_wrap True
+                spacing urmk_px(8)
+                if _urmcpShow:
+                    use urmk_button(u'Show route', Function(urmcp_show_route, key), 'plain', 'small')
+                if _urmcpReplay:
+                    use urmk_button(u'Replay', Function(_urm_replay_open, _urmcpReplay), 'plain', 'small')
 
 # The full page (search3_f1): the URM+ menu, the search, the detail panel.
 screen urmcp_alert_subtab(words, tab, count):

@@ -16,8 +16,7 @@
 # Everything here is plain data built once when the map opens (the model,
 # 36, asked in the graph's twin); the screen (game_screens/37_newmap) only
 # draws it. When the model cannot tell, nothing is said: no fork, no note,
-# nothing lit or faded. The route map (30-34) is left as it is until the new
-# map also has the overview, the bubbles and the footer (pick 5a).
+# nothing lit or faded. It replaced the Route map, retired 2026-12-06.
 
 init 999 python:
 
@@ -1062,11 +1061,12 @@ init 999 python:
     def urmnm_story_ready():
         return renpy.has_screen("urmnm_story")
 
-    def urmnm_story_open():
+    def urmnm_story_open(offered=None):
         if not urmnm_story_ready():
             return
         _urm_work_cancel("story line")
-        if _urmnm_canvas_open():
+        opened = _urmnm_canvas_open() if offered is None else _urmnm_canvas_open(offered)
+        if opened:
             renpy.show_screen("urmnm_story", _layer=_urmi_layer)
             renpy.restart_interaction()
             return
@@ -1092,7 +1092,7 @@ init 999 python:
         st.sandbox = ()
         renpy.restart_interaction()
 
-    # Shown in the menu alongside Route map for side-by-side comparison.
+    # Shown in the URM+ menu.
     _URMNM_IN_MENU = True
 
     def _urmnm_in_menu():

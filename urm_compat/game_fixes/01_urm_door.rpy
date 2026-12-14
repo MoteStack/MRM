@@ -58,7 +58,7 @@
 # these lists, so they never name a feature (a feature never uses another
 # feature, and the menu is not a feature's).
 #   _urm_entry_add(name, words, icon, action, ...)   an entry in the menu:
-#       something to open (the route map), a switch (skip unseen text) or a
+#       something to open (Story line), a switch (skip unseen text) or a
 #       step (back to the last choice), or a list that folds out (the
 #       alerts' marked names, each with Stop). Anyone opens one by its name:
 #       _urm_open(name). _urm_entries() works out, when the menu opens,
@@ -80,6 +80,7 @@ init 999 python:
 
     import json as _urm_json
     import os as _urm_os
+    import re as _urm_re_tags
 
     class _URMMemory(python_object):
         """What URM+ keeps while the game runs, as class attributes."""
@@ -230,6 +231,37 @@ init 999 python:
     def _urm_setting_add(name, default):
         """Register a setting and its default."""
         _urm_settings_st.defaults.setdefault(name, default)
+
+    # Variable tags belong to this game's persistent preferences. Keys
+    # are the original paths, including the scope of a persistent value.
+    _URM_VAR_TAGS = "urmcVariableTags"
+    _URM_VAR_TAG_LIMIT = 32
+    _URM_VAR_TAG_EMPTY = python_dict()
+    _URM_VAR_TAG_CHAR = _urm_re_tags.compile(u"[\ud800-\udbff][\udc00-\udfff]|[^\ud800-\udfff]")
+
+    def _urm_var_tag_line(text):
+        """One line of up to 32 Unicode characters, even on Windows Python 2."""
+        words = u" ".join(_urm_plain_words(text).splitlines())
+        return u"".join(_URM_VAR_TAG_CHAR.findall(words)[:_URM_VAR_TAG_LIMIT])
+
+    def _urm_var_tags():
+        return _urm_setting_at(_URM_VAR_TAGS, False) or _URM_VAR_TAG_EMPTY
+
+    def _urm_var_tag(name, fallback=None, tags=None):
+        """Only the display label. Keep the path on links and actions."""
+        return (_urm_var_tags() if tags is None else tags).get(name, fallback)
+
+    def _urm_var_tag_set(name, text):
+        tag = _urm_var_tag_line(text.strip())
+        tags = _urm_var_tags()
+        if tags.get(name, u"") == tag:
+            return
+        changed = python_dict(tags)
+        if tag:
+            changed[_urm_plain_words(name)] = tag
+        else:
+            changed.pop(name, None)
+        _urm_setting_set(_URM_VAR_TAGS, changed or None, False)
 
     # --- our lists: Remembered, Ignored, Frozen ---------------------------
 
@@ -653,6 +685,14 @@ init 999 python:
         replay = getattr(_urm_offers(), "replay", None)
         if replay is not None:
             replay[1](offer)
+
+    def _urm_dialogue_route_add(observe, origin, steps, holds, showable, show):
+        """Register the reader and optional route view for an exact dialogue result."""
+        _urm_offers().dialogue_route = _URMOffer(observe=observe, origin=origin, steps=steps, holds=holds,
+                                                 showable=showable, show=show)
+
+    def _urm_dialogue_route():
+        return getattr(_urm_offers(), "dialogue_route", None)
 
     def _urm_keys():
         """[(key, entry name)] of every entry that has a key, read from the

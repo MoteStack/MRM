@@ -7,10 +7,10 @@
 screen urmk_code_view(code, title, marked=(), note=None):
     zorder 200
     default _urmkvWrap = False
+    default _urmkvAnchor = None
     default _urmkvX = ui.adjustment()
+    default _urmkvLines = code.split(u'\n')
     if _urm_in_game():
-        $ _urmkvRows = urmk_code_rows(code, marked)
-        $ _urmkvB = urmk_back('window')
         $ _urmkvW = urmk_px(URMK_CODE_WIDTH)
         $ _urmkvH = config.screen_height - 2 * urmk_px(16)
         $ _urmkvGut = urmk_px(48)
@@ -22,18 +22,18 @@ screen urmk_code_view(code, title, marked=(), note=None):
         use urmk_backdrop(Function(urmk_code_close))
         frame:
             style 'urmk_frame'
-            background _urmkvB.image
+            background urmk_back('window').image
             xalign 1.0
             xoffset -urmk_px(16)
             yalign 0.5
-            left_margin -_urmkvB.left
-            right_margin -_urmkvB.right
-            top_margin -_urmkvB.top
-            bottom_margin -_urmkvB.bottom
-            left_padding _urmkvB.left
-            right_padding _urmkvB.right
-            top_padding _urmkvB.top
-            bottom_padding _urmkvB.bottom
+            left_margin -urmk_back('window').left
+            right_margin -urmk_back('window').right
+            top_margin -urmk_back('window').top
+            bottom_margin -urmk_back('window').bottom
+            left_padding urmk_back('window').left
+            right_padding urmk_back('window').right
+            top_padding urmk_back('window').top
+            bottom_padding urmk_back('window').bottom
             fixed:
                 xysize (_urmkvW, _urmkvH)
                 # the panel takes its own clicks: none reaches the game behind
@@ -66,41 +66,47 @@ screen urmk_code_view(code, title, marked=(), note=None):
                         background urmk_pill(_urmkvInk['ground'], urmk_px(URMK_CODE_SHAPE['ground-radius']))
                         xmargin urmk_px(16)
                         ypadding urmk_px(4)
-                        viewport:
-                            mousewheel True
-                            draggable True
-                            xadjustment _urmkvX
-                            yadjustment urmk_code_adj
-                            scrollbars ('vertical' if _urmkvWrap else 'both')
-                            # both bars are the view's own: a game's
-                            # horizontal bar can have no height (FINDINGS)
-                            scrollbar_ysize _urmkvBar
-                            scrollbar_base_bar urmk_pill(_urmkvInk['bar'], urmk_px(URMK_CODE_SHAPE['scrollbar-radius']))
-                            scrollbar_thumb urmk_pill(_urmkvInk['thumb'], urmk_px(URMK_CODE_SHAPE['scrollbar-radius']))
-                            scrollbar_thumb_offset 0
-                            scrollbar_unscrollable 'hide'
-                            vscrollbar_xsize _urmkvBar
-                            vscrollbar_base_bar urmk_pill(_urmkvInk['bar'], urmk_px(URMK_CODE_SHAPE['scrollbar-radius']))
-                            vscrollbar_thumb urmk_pill(_urmkvInk['thumb'], urmk_px(URMK_CODE_SHAPE['scrollbar-radius']))
-                            vscrollbar_thumb_offset 0
-                            vscrollbar_unscrollable 'hide'
-                            side_spacing urmk_px(4)
-                            use urmk_later('lines'):
-                                vbox:
-                                    for _urmkvItem index _urmkvItem[0] in _urmkvRows[:urmk_code_room()]:
-                                        $ _urmkvN, _urmkvLine, _urmkvOn = _urmkvItem
-                                        frame:
-                                            style 'urmk_frame'
-                                            background (urmk_code_mark() if _urmkvOn else None)
-                                            xminimum (_urmkvGut + urmk_px(14) + _urmkvRoom)
-                                            yminimum urmk_px(URMK_CODE_SIZE[1])
-                                            hbox:
-                                                add urmk_word(('%d' % _urmkvN), style='urmk_code', color=(urmk_colour('accent-ink') if _urmkvOn else _urmkvInk['gutter']), min_width=_urmkvGut, text_align=1.0)
-                                                null width urmk_px(14)
-                                                if _urmkvWrap:
-                                                    add urmk_word(_urmkvLine, style='urmk_code', xmaximum=_urmkvRoom)
-                                                else:
-                                                    add urmk_word(_urmkvLine, style='urmk_code', layout='nobreak')
+                        side ('c r' if _urmkvWrap else 'c r b'):
+                            spacing urmk_px(4)
+                            viewport:
+                                mousewheel True
+                                draggable True
+                                xadjustment _urmkvX
+                                yadjustment _urmk_code_state().adj
+                                child_size ((None if _urmkvWrap else ui.VIEWPORT_SIZE, ui.VIEWPORT_SIZE) if config.scrollbar_child_size else None)
+                                use urmk_later('lines'):
+                                    vbox:
+                                        at _urmk_code_body(_urmkvWrap)
+                                        first_spacing _urmk_code_spacing()[1]
+                                        if _urmk_code_state().start:
+                                            null height _urmk_code_space(_urmk_code_state().start)
+                                        for _urmkvItem index _urmkvItem[0] in urmk_code_rows(_urmkvLines, marked, _urmk_code_state().start, _urmk_code_state().room()):
+                                            $ _urmkvN, _urmkvLine, _urmkvOn = _urmkvItem
+                                            frame:
+                                                style 'urmk_frame'
+                                                background (urmk_code_mark() if _urmkvOn else None)
+                                                xminimum (_urmkvGut + urmk_px(14) + _urmkvRoom)
+                                                yminimum urmk_px(URMK_CODE_SIZE[1])
+                                                hbox:
+                                                    add urmk_word(('%d' % _urmkvN), style='urmk_code', color=(urmk_colour('accent-ink') if _urmkvOn else _urmkvInk['gutter']), min_width=_urmkvGut, text_align=1.0)
+                                                    null width urmk_px(14)
+                                                    if _urmkvWrap:
+                                                        add urmk_word(_urmkvLine, style='urmk_code', xmaximum=_urmkvRoom)
+                                                    else:
+                                                        add urmk_word(_urmkvLine, style='urmk_code', layout='nobreak')
+                                        if _urmk_code_state().room() < len(_urmkvLines):
+                                            null height _urmk_code_space(len(_urmkvLines) - _urmk_code_state().room())
+                            add _urmk_code_bar()
+                            if not _urmkvWrap:
+                                bar:
+                                    style 'scrollbar'
+                                    alt _('viewport') + ' ' + _('horizontal scroll')
+                                    adjustment _urmkvX
+                                    ysize _urmkvBar
+                                    base_bar urmk_pill(_urmkvInk['bar'], urmk_px(URMK_CODE_SHAPE['scrollbar-radius']))
+                                    thumb urmk_pill(_urmkvInk['thumb'], urmk_px(URMK_CODE_SHAPE['scrollbar-radius']))
+                                    thumb_offset 0
+                                    unscrollable 'hide'
                     hbox:
                         ysize urmk_px(56)
                         spacing urmk_px(8)

@@ -863,9 +863,9 @@ init 999 python:
 # Building the index as the game starts, and saying so
 # ---------------------------------------------------------------------------
 #
-# The index is built on a background thread the moment init finishes, so the
-# window and the main menu come up exactly as fast as they did before. A small
-# line in the corner says it is working and disappears when it is done.
+# The index starts on a background thread after the engine first restores
+# the clean store and before it prepares screens or opens the main menu.
+# A small line in the corner says it is working and disappears when done.
 #
 # It cannot use URM's own overlay for that: URM only shows URM_overlay once
 # the game reaches `start` or a save is loaded (classes/main.rpy:55-75), so it
@@ -880,36 +880,77 @@ init 999 python:
 
 init 999 python:
 
-    def _urmi_start():
+    def _urmi_start_at_restore(backup_type, memory, make_index, read_statements):
+        import threading
 
-        try:
-            generation = int(getattr(_URMMemory, "index_generation", 0)) + 1
-        except Exception:
-            generation = 1
+        # This native method restores the stores at startup, on load and
+        # on return from replay. Read the raw method on Python 2 as well.
+        restore = backup_type.__dict__["restore"]
+        lock = threading.Lock()
+        restored = threading.Event()
+        # Closure cells live across store restores and are mutated by the worker.
+        pending = python_list((None,))
+        started = python_list((False,))
+        watching = python_list((True,))
 
-        index = _URMIndex()
-        _URMMemory.index_generation = generation
-        _URMMemory.index = index
-        stmts = _urmi_all_stmts()
+        def run(stmts):
+            while True:
+                restored.wait()
+                with lock:
+                    if not restored.is_set():
+                        continue
+                    request = pending[0]
+                index, generation = request
+                error = None
+                try:
+                    index.build(stmts, generation, lambda: pending[0] is request
+                                and memory.index_generation == generation)
+                except Exception as exc:
+                    error = exc
+                with lock:
+                    if pending[0] is not request:
+                        continue
+                    if error is not None:
+                        index.error = "%s: %s" % (type(error).__name__, error)
+                        index.state = "failed"
+                    watching[0] = False
+                    if backup_type.__dict__.get("restore") is after_restore:
+                        backup_type.restore = restore
+                    return
 
-        def alive():
-            return getattr(_URMMemory, "index_generation", generation) == generation
+        def after_restore(backup):
+            with lock:
+                watching_now = watching[0]
+                if watching_now:
+                    restored.clear()
+                    index = make_index()
+                    index.state = "building"
+                    generation = getattr(memory, "index_generation", 0) + 1
+                    memory.index_generation = generation
+                    memory.index = index
+                    pending[0] = (index, generation)
+            try:
+                result = restore(backup)
+            finally:
+                if watching_now:
+                    restored.set()
+            with lock:
+                first = watching_now and not started[0]
+                if first:
+                    started[0] = True
+            if first:
+                stmts = read_statements()
+                try:
+                    worker = threading.Thread(target=run, args=(stmts,), name="URM script index")
+                    worker.daemon = True
+                    worker.start()
+                except Exception:
+                    run(stmts)
+            return result
 
-        def run():
-            index.build(stmts, generation, alive)
+        backup_type.restore = after_restore
 
-        try:
-            import threading
-            worker = threading.Thread(target=run, name="URM script index")
-            worker.daemon = True
-            worker.start()
-        except Exception:
-            run()
-
-    try:
-        _urmi_start()
-    except Exception as error:
-        print("MRM: script index not started (%s)" % (error,))
+    _urmi_start_at_restore(renpy.python.StoreBackup, _URMMemory, _URMIndex, _urmi_all_stmts)
 
 
     # ------------------------------------------------------------------

@@ -7,8 +7,7 @@ screen urmal_alert(report=None):
     default _urmalLeft = 15
 
     python:
-        _urmalHead, _urmalRows, _urmalStopped, _urmalMarked = urmal_view(report)
-        _urmalGroups = report[0] if report else ()
+        _urmalHead, _urmalRows, _urmalStopped, _urmalMarked, _urmalGroups = urmal_view(report, include_groups=True)
         _urmalNames = _urmalMarked
         _urmalOverflow = len(_urmalRows) + len(_urmalGroups) + len(_urmalNames) > 8
 

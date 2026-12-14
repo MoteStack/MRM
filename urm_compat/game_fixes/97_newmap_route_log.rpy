@@ -3,6 +3,7 @@
 init 999 python:
 
     import os as _urmnm_route_os
+    import threading as _urmnm_route_threads
 
 
     class _URMNMRouteLive(python_object):
@@ -12,6 +13,7 @@ init 999 python:
             self.loaded = False
             self.recovery = None
             self.pending = None
+            self.seen_pick = None
             self.sequence = 0
             self.forecasts = python_dict()
             self.saved_input = None
@@ -22,6 +24,7 @@ init 999 python:
     _URMNM_CAPTION_INK = _URMNMCaptionInk()
     _URMNM_CAPTION_INK.install()
     _URMNM_ROUTE_LIMIT = 48
+    _URMNM_ROUTE_SAVE_THREAD = _urmnm_route_threads.current_thread()
 
     _URMNM_ROUTE_FORECAST_LIMIT = 12
 
@@ -189,6 +192,7 @@ init 999 python:
                 if (live.pending is not None and context is live.pending[0]
                         and not store._in_replay and not renpy.in_fixed_rollback()):
                     menu = live.pending[1]
+                    live.seen_pick = _urmn_seen_pending(menu, action)
                     options = _urmnm_route_stock_options(menu, action)
                     if options:
                         # Commit the native offering even if preview cannot read an arm.
@@ -238,11 +242,44 @@ init 999 python:
             journal = renpy.python.RevertableDict()
             store._urmnm_route_journal = journal
         advances = getattr(store, "_urmnm_route_advances", 0)
-        journal[number] = receipt[:3] + (selected, offered, before, after, advances, key)
+        row = receipt[:3] + (selected, offered, before, after, advances, key)
+        if kind == "Menu" and offered:
+            # These captions passed the native paint and focus witness. Keep
+            # the observed words so a later language or script change cannot
+            # silently relabel a saved visit.
+            row += (tuple((i, menu.items[i][0]) for i, state in offered
+                          if state in ("offered", "disabled")),)
+        journal[number] = row
         store._urmnm_route_serial = number
 
         if kind == "Menu":
             store._urmnm_route_last_menu = number
+
+    def _urmnm_route_save_json(metadata):
+        # The engine calls this after freezing the save. Autosave can run
+        # on another thread while play advances, so its live route is not
+        # evidence about the snapshot that was serialized.
+        if (_urmnm_route_threads.current_thread() is not _URMNM_ROUTE_SAVE_THREAD
+                or store._in_replay or _URMNM_ROUTE_LIVE.restoring):
+            return
+        journal = getattr(store, "_urmnm_route_journal", None)
+        if not journal:
+            return
+        words = python_list()
+        # The serial belongs to this rollback store. Historical receipts
+        # already contain the observed caption, across journal formats.
+        number = 1
+        last = getattr(store, "_urmnm_route_serial", 0)
+        while number <= last:
+            row = journal.get(number)
+            if row and row[0] == "Menu" and len(row) > 9:
+                for selected, caption in row[9]:
+                    if selected == row[3]:
+                        words.append(caption)
+                        break
+            number += 1
+        if words:
+            metadata["mrm_choices_v1"] = (words, False)
 
     def _urmnm_route_previous(current, caller):
         """The last selected stock fork, even when the map was never opened."""
@@ -285,15 +322,18 @@ init 999 python:
                 return previous(node, *args, **kwargs)
 
             caller = _urmnm_route_caller(context)
-            pending = None
+            pending = seen_pick = None
             if kind == "Menu" and not store._in_replay:
                 _URMNM_CAPTION_INK.begin()
                 _URMNM_ROUTE_LIVE.pending = (context, node)
+                _URMNM_ROUTE_LIVE.seen_pick = None
                 try:
                     result = previous(node, *args, **kwargs)
                     pending = _URMNM_ROUTE_LIVE.pending
+                    seen_pick = _URMNM_ROUTE_LIVE.seen_pick
                 finally:
                     _URMNM_ROUTE_LIVE.pending = None
+                    _URMNM_ROUTE_LIVE.seen_pick = None
             else:
                 result = previous(node, *args, **kwargs)
             if _URMNM_ROUTE_LIVE.restoring and not store._in_replay:
@@ -313,6 +353,8 @@ init 999 python:
                 store._urmnm_route_record = (_urmnm_route_owner(),
                                             (visits + (receipt,))[-_URMNM_ROUTE_LIMIT:])
                 if not store._in_replay:
+                    if kind == "Menu":
+                        _urmn_seen_record(node, seen_pick, target)
                     _urmnm_route_record_transition(receipt, pending)
             return result
 
@@ -331,4 +373,6 @@ init 999 python:
     config.after_load_callbacks.append(_urmnm_route_loaded)
     config.start_callbacks.append(_urmnm_route_started)
     config.interact_callbacks.append(_urmnm_route_interaction)
+    config.save_json_callbacks.append(_urmnm_route_save_json)
     config.after_replay_callback = _urmnm_route_after_replay(config.after_replay_callback)
+    _urmn_seen_install()

@@ -18,7 +18,10 @@ init 998 python:
         ("store.x52URM", "Tooltip"), ("store.x52URM", "Notification"),
         ("store.x52URM", "InputGroup"), ("store.x52URM", "URMFileStore"),
         ("store", "_URMRMiddleClick"), ("store", "urm_branch_close"),
-        ("store", "urm_branch_dragged"))
+        ("store", "urm_branch_dragged"),
+        # The retired Route map (2026-12-06): a save made while it was
+        # open holds its view and boxes in the screen's scope.
+        ("store", "_URMMView"), ("store", "_URMMBox"))
 
     class _URMSaveName(python_dict):
         """What a save held under a name that is gone: kept, never used."""
@@ -56,6 +59,20 @@ init 998 python:
     def _urm_saved_as_null(self):
         return (renpy.display.layout.Null, ())
 
+    # A save keeps the screens shown on our layer, with whether each was
+    # modal, and a load or a rollback brings them back. One whose screen is
+    # gone draws nothing but stays modal and takes every click, so it is
+    # taken off our layer before the interaction starts. A context made
+    # before our layer was added (lint, the freeze probe) has no such layer.
+    _URM_RETIRED_SCREENS = ("urm_route_map",)
+
+    def _urm_drop_retired_screens():
+        if _urm_own_layer not in renpy.game.context().scene_lists.layers:
+            return
+        for name in _URM_RETIRED_SCREENS:
+            if renpy.get_screen(name, layer=_urm_own_layer) is not None:
+                renpy.hide_screen(name, layer=_urm_own_layer)
+
     _urm_own_layer = "urmplus"
     # Owned overlay callbacks and underlays that cannot present a game choice.
     _urm_nonchoice_surfaces = python_list()
@@ -66,3 +83,4 @@ init 998 python:
     if _urm_own_layer not in renpy.config.layers:
         renpy.config.layers.append(_urm_own_layer)
     _urm_save_names()
+    renpy.config.interact_callbacks.append(_urm_drop_retired_screens)

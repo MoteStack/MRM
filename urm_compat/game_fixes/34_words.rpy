@@ -18,11 +18,6 @@
 
     _URMM_CARD_ROWS = 5
 
-    _URMW_NAME = _urmm_re.compile(r"[A-Za-z_][\w.]*")
-    _URMW_QUOTED = _urmm_re.compile(r"""("[^"]*"|'[^']*')""")
-    _URMW_NOT_NAMES = frozenset(("and", "or", "not", "in", "is", "True",
-                                 "False", "None", "if", "else"))
-
     # ---- a way of a check: the one place every display titles it from
     #
     # The user's pick 3a (2026-11-20). The map titled the ways of a check
@@ -68,59 +63,6 @@
         else:
             value = "true" if now else "false"
         return title, u"you: %s" % (value,), ("gain" if holds else "loss")
-
-    _URMM_PICK_TIP = "The game picks the way"
-
-    def urm_pick_tip(lines):
-        """What a big diamond says when pointed at; lines: the hover text
-        of a small diamond that would stand beside it, or None."""
-
-        if lines:
-            return _URMM_PICK_TIP + u"  \u00b7  " + lines
-        return _URMM_PICK_TIP
-
-    def urm_guard_tip(guards):
-        """What stands behind a diamond in front of a chip: 'Only if Carol
-        trust is at least 4'. Never code."""
-
-        said = python_list()
-        for guard in guards or ():
-            for cond, wanted in (getattr(guard, "tests", None) or ()):
-                text = (u"%s" % (cond,)).strip()
-                if wanted:
-                    one = _urmw_say(text)
-                else:
-                    flipped = _urmw_not(text)
-                    one = _urmw_simple(flipped) if flipped is not None else None
-                if one == "by chance":
-                    return "Only by chance"
-                if one is None:
-                    return "Only sometimes: it depends on a check"
-                if one not in said:
-                    said.append(one)
-        if not said:
-            return "Only sometimes"
-        return "Only if " + " and ".join(said[:3])
-
-    def urm_mark_tip(marks):
-        """What a lone diamond stands for, for all the checks of one box
-        that only change lines: 'Lines change with Ch8strike, Naomiguilt'."""
-
-        names = python_list()
-        for mark in marks:
-            for cond, _wanted in (getattr(mark, "tests", None) or ()):
-                # Names only: what is inside quotes is a value, not a variable.
-                for name in _URMW_NAME.findall(_URMW_QUOTED.sub(u" ", u"%s" % (cond,))):
-                    if name in _URMW_NOT_NAMES or name.startswith("renpy."):
-                        continue
-                    pretty = _urmm_pretty(name)
-                    if pretty not in names:
-                        names.append(pretty)
-        if not names:
-            return "Some lines change with a check"
-        if len(names) > 3:
-            return "Lines change with " + ", ".join(names[:3]) + " and more"
-        return "Lines change with " + ", ".join(names)
 
     def urm_cond_words(cond):
         """'carol_love >= 3' -> 'Carol love is at least 3'; else the code."""
@@ -1249,8 +1191,8 @@
     # Our own Path and Choices pop-ups (road step A4), drawn by
     # game_screens/34_corner.rpy: a glass card top right, one row per
     # choice or way, a number where the player picks and a diamond where
-    # the game picks, Take on the row pointed at, the route map and close
-    # in its header; always open (2a). This hands the screen finished,
+    # the game picks, Take on the row pointed at, close in its header;
+    # always open (2a). This hands the screen finished,
     # plain data - words, tones, numbers - and never a statement: the
     # screen's variables go into saves. Take asks again when clicked.
     #
@@ -2053,8 +1995,10 @@
 
     def _urmm_code_lines(nodes, indent, out, depth=0, mark=None):
         """The statements of a block as lines of code, nested as written.
-        mark: (ids, spans): the lines of a statement whose id is in ids go
-        into spans as (first, end)."""
+        mark: (ids, spans, through): the lines of a statement whose id is in
+        ids go into spans as (first, end); a statement whose id is in
+        through is one of them or holds one, so it is written out at
+        any depth."""
 
         for node in (nodes or ()):
             first = len(out)
@@ -2065,8 +2009,9 @@
     def _urmm_code_one(node, indent, out, depth, mark):
         pad = u"    " * indent
         k = _urmsg_kind(node)
+        deep = depth >= _URMM_CODE_DEPTH and (mark is None or id(node) not in mark[2])
         if k == _URMSG_K_IF:
-            if depth >= _URMM_CODE_DEPTH:
+            if deep:
                 out.append(pad + u"if ...:")
                 return
             for n, (cond, inner) in enumerate(getattr(node, "entries", None) or ()):
@@ -2078,9 +2023,28 @@
             return
         if k == _URMSG_K_MENU:
             out.append(pad + u"menu:")
-            if depth < _URMM_CODE_DEPTH:
+            if not deep:
                 for item in (getattr(node, "items", None) or ()):
                     _urmm_code_choice(item, indent + 1, out, depth + 1, mark)
+            return
+        if k == _URMSG_K_WHILE:
+            if deep:
+                out.append(pad + u"while ...:")
+                return
+            out.append(pad + u"while %s:" % (getattr(node, "condition", u""),))
+            _urmm_code_lines(getattr(node, "block", None), indent + 1, out, depth + 1, mark)
+            return
+        if k == _URMSG_K_LABEL:
+            name = getattr(node, "name", u"")
+            block = getattr(node, "block", None)
+            if not block and out and out[-1] == pad + out[-1].lstrip() and out[-1].lstrip().startswith(u"call "):
+                # `call x from name`: the engine keeps the return point as
+                # a label of its own right after the call
+                out[-1] += u" from %s" % (name,)
+                return
+            # a label inside the scene, with the lines it holds
+            out.append(pad + u"label %s:" % (name,))
+            _urmm_code_lines(getattr(node, "block", None), indent + 1, out, depth, mark)
             return
         if k == _URMSG_K_TRANS:
             _urmm_code_lines(getattr(node, "block", None), indent, out, depth, mark)
@@ -2098,16 +2062,22 @@
         what = getattr(node, "what", None)
         if what is not None and k != _URMSG_K_USER:
             who = getattr(node, "who", None)
-            out.append(pad + (u"%s " % who if who else u"") + u'"%s"' % _urm_clip(u"%s" % what, 60))
+            out.append(pad + (u"%s " % who if who else u"") + u'"%s"' % _urm_clip(_urmm_code_said(what), 60))
             return
         text = _urmsg_stmt_text(node)
         if text is not None:
             out.append(pad + text)
 
+    def _urmm_code_said(text):
+        """Words as the script writes them: a line break as \\n, so one
+        line of the script is one line of the view."""
+
+        return (u"%s" % (text,)).replace(u"\n", u"\\n")
+
     def _urmm_code_choice(item, indent, out, depth, mark=None):
         text, cond = item[0], item[1]
         block = item[2] if len(item) > 2 else None
-        head = u'"%s"' % (text,)
+        head = u'"%s"' % (_urmm_code_said(text),)
         if cond and not _urmsg_no_test(cond):
             head += u" if %s" % (cond,)
         out.append(u"    " * indent + head + (u":" if block else u""))
@@ -2155,6 +2125,24 @@
             seen.append(gate)
         return seen
 
+    _URMM_SCENE_STATEMENTS = 1500   # lines not indented under a label: this many at most
+
+    def _urmm_label_body(label):
+        """A label's statements: its block, then the statements written
+        after it with no indent, up to the next label: the engine plays on
+        into them. Some games write a whole scene so (PP 0.14), or go back
+        to the left edge halfway through one."""
+
+        out = python_list(getattr(label, "block", None) or ())
+        # the last of its own lines goes on to them (a label's next is the
+        # first line of its block)
+        node = getattr(out[-1] if out else label, "next", None)
+        while (node is not None and len(out) < _URMM_SCENE_STATEMENTS
+               and _urmsg_kind(node) != _URMSG_K_LABEL):
+            out.append(node)
+            node = getattr(node, "next", None)
+        return out
+
     def urm_corner_scene(kind):
         """The scene around a card's statements: (code, marked) with marked
         the (first, end) lines that are the card's own, or None when the
@@ -2179,8 +2167,12 @@
         except Exception:
             return None
         out = python_list([u"label %s:" % (name,)])
-        mark = (python_set(id(n) for n in nodes), python_list())
-        _urmm_code_lines(getattr(label, "block", None), 1, out, 0, mark)
+        through = python_set(id(n) for n in nodes)
+        for node in nodes:
+            for parent, _kind, _extra in _urmsg_climb(index.parent, node):
+                through.add(id(parent))
+        mark = (python_set(id(n) for n in nodes), python_list(), through)
+        _urmm_code_lines(_urmm_label_body(label), 1, out, 0, mark)
         if len(mark[1]) != len(nodes):
             return None
         spans = sorted(mark[1])
@@ -2191,7 +2183,7 @@
             end = max(first + _URMM_SCENE_LINES, spans[-1][1])
             out = out[first:end]
             spans = [(a - first, b - first) for a, b in spans]
-        return (u"\n".join(out), spans)
+        return (out, spans)
 
     def urm_corner_open_code(kind):
         """The card's title: the scene around it in the code view
@@ -2399,7 +2391,7 @@
                                              _urmn_token("replay" if offer else "destination", label, offer))))
                 out.extend(call_effects)
                 sourced = False
-            elif k in (_URMSG_K_CALL, _URMSG_K_USER, _URMSG_K_WHILE):
+            elif k in (_URMSG_K_CALL, _URMSG_K_WHILE) or (k == _URMSG_K_USER and not _urmsg_sound_cue(node)):
                 sourced = False
                 _urmn_forget_snapshot(snapshot)
         return tuple(out), sourced
@@ -2486,7 +2478,7 @@
             if k == _URMSG_K_PY:
                 if _urmsg_fact(node).dyn or len(_urmsg_flow(node)) != 1:
                     return None
-            if k in (_URMSG_K_USER, _URMSG_K_WHILE):
+            if k == _URMSG_K_WHILE or (k == _URMSG_K_USER and not _urmsg_sound_cue(node)):
                 return None
             return walk(getattr(node, "next", None), returns)
 
@@ -2571,6 +2563,7 @@
 
     def _urmn_choose_model(menu):
         authored = _urmn_authored_choices(menu)
+        seen_answers = _urmn_seen_previous(menu)
         take_key = _urmn_take_choice_key(menu)
         hidden, unavailable, actions = _urmn_menu_controls(menu, _urmn_availability_candidate(menu),
                                                             take_key is not None)
@@ -2589,13 +2582,15 @@
             if not _urmsg_no_test(cond):
                 terms = _urmn_rule(_urmp_parse(cond), {}, u"IF", authored=True)
                 if not terms:
-                    plain = _urmw_corner_fallback(cond, hide_locations=True)
+                    plain = _urmw_corner_fallback(cond, hide_locations=True, bound=None, tags=_urm_var_tags())
                     words_only = u"A game check" if plain == u"Depends on a game check" else plain
                     terms = (_urmn_token("operator", u"IF"), _urmn_token("rule", words_only))
                 if effects:
                     terms = tuple(terms) + (_urmn_token("operator", u"THEN"),)
                 effects = (("availability", tuple(terms), i in unavailable, effects),)
             caption = _urmm_source_choice_title(words)
+            if i in seen_answers:
+                caption += _URMN_SEEN_SUFFIX
             rows.append((caption, count, "hidden" if i in hidden or i in unavailable else None, False, effects,
                          take_key if i in actions else None, i))
         if has_change and empty:
@@ -2762,18 +2757,23 @@
                     used.add("rule" if role == "operator" else role)
         return tuple((role, label) for role, label in _URMN_LEGEND if role in used)
 
-    def _urmn_advance(token):
-        return _urmn_text(token[1], token[0])[0]
+    def _urmn_display_words(role, words, operand, tags):
+        if tags and role == "variable" and operand:
+            name = operand[0] if isinstance(operand, tuple) else operand
+            return _urm_var_tag(name, words, tags)
+        return words
 
     def _urmn_gap(previous, token):
         return _urmn_px(17 if previous in ("gain", "loss", "set") and token[0] == "variable" else 6)
 
-    def _urmn_measure(tokens):
+    def _urmn_measure(tokens, tags):
         w, prev = 0, None
         for token in tokens:
             if prev is not None:
                 w += _urmn_gap(prev, token)
-            w += _urmn_advance(token)
+            role, words, operand = token
+            words = _urmn_display_words(role, words, operand, tags)
+            w += _urmn_text(words, role)[0]
             prev = token[0]
         return w
 
@@ -2810,6 +2810,7 @@
 
         def __init__(self, kind, rows, muted):
             self.kind = kind
+            self.tags = _urm_var_tags()
             self.body = python_list()
             self.header = python_list()
             self.footer = python_list()
@@ -2846,7 +2847,7 @@
                 for tokens, depth, _dim in _urmn_body_parts(records):
                     if tokens and tokens[0][0] == "variable" and not _urm_builtins.any(
                             item[0] in ("rule", "operator") for item in tokens):
-                        width = max(width, _urmn_measure(tokens) + _urmn_px(2 * 12 + 13 * depth + 15))
+                        width = max(width, _urmn_measure(tokens, self.tags) + _urmn_px(2 * 12 + 13 * depth + 15))
             legend = _urmn_roles(rows)
             span = sum(_urmn_text(label, role, legend=True)[0] + _urmn_px(14)
                        for role, label in legend)
@@ -2878,11 +2879,16 @@
             title_end = self.pad + self.word(self.pad, ypos, "header", title)
             tools = [(u"Code", ("code", self.kind)),
                      (u"Story", ("story",)), (u"\u00d7", ("minimize", self.kind))]
+            if self.kind == "choices" and _urm_choice_can_save():
+                tools.insert(2, (u"Save", ("save_fork",)))
             if mute_key:
                 tools.insert(0, (u"Mute", ("mute", mute_key)))
             x = self.right
             space = _urmn_text(u"   ", "tool")[0]
-            total = sum(_urmn_text(words, "tool")[0] + space for words, _action in tools)
+            span = sum(_urmn_text(words, "tool")[0] for words, _action in tools)
+            if self.kind == "choices":
+                space = min(space, max(_urmn_px(4), (x - title_end - span) // len(tools)))
+            total = span + len(tools) * space
             # Keep minimize on the heading line and wrap the other actions together.
             overflow = x - total < title_end
             self.header_h = _urmn_px(56 if overflow else 35)
@@ -2999,7 +3005,7 @@
                 kind, tokens = record[:2]
                 if kind == "effect":
                     mixed_loss = plain and plain[-1][0] == "loss" and tokens[-1][0] == "set"
-                    if plain and (mixed_loss or _urmn_measure(plain + python_list(tokens)) + _urmn_px(11) > self.right - left):
+                    if plain and (mixed_loss or _urmn_measure(plain + python_list(tokens), self.tags) + _urmn_px(11) > self.right - left):
                         y = paint_pending(y)
                         if mixed_loss:
                             y += _urmn_px(2)
@@ -3036,8 +3042,9 @@
         def draw_inline(self, tokens, left, y, dim, step=26):
             x, previous = left, None
             for role, words, operand in tokens:
+                words = _urmn_display_words(role, words, operand, self.tags)
                 token = role, words, operand
-                w = _urmn_advance(token)
+                w = _urmn_text(words, role)[0]
                 if previous is not None:
                     x += _urmn_gap(previous, token)
                 if x > left and (x + w > self.right or previous == "break"):
@@ -3143,6 +3150,8 @@
             return Function(_urmn_open_arm, key, action[1])
         if kind == "story":
             return Function(urm_corner_story)
+        if kind == "save_fork":
+            return Function(_urmn_save_fork, key)
         if kind == "mute":
             return Function(urm_corner_mute_ask, action[1])
         if kind == "code":
@@ -3150,6 +3159,10 @@
         if kind == "minimize":
             return Function(_urmn_set_minimized, action[1])
         return NullAction()
+
+    def _urmn_save_fork(key):
+        if key and key == _urmm_note_key("choices"):
+            _urm_open("save_fork")
 
     def _urmn_open_replay(key, offer):
         if key and key in (_urmm_note_key("choices"), _urmm_note_key("paths")):
@@ -3190,23 +3203,36 @@
         queued = _urmm_taken_step(meta) if take_key is not None else None
         rows = python_list()
         previous = None
+        number = 0
+        then = False
+        leaves = python_list()
         possible_counts = python_dict()
         for at, ((kind, cond, payload), (node, _arm)) in enumerate(zip(steps, meta)):
             if kind not in ("gate", "else") or node is None:
                 continue
             if node is not previous:
-                number = 0
+                # A separate check after one whose every way leaves is
+                # reached only when none of them ran: it reads on as the
+                # same check (Second, ...). After a way that carries on,
+                # or one that cannot be told, the story gets there either
+                # way: "Then" (UX 25; the user's pick A, 2026-12-09).
+                if previous is not None and not (leaves and _urm_builtins.all(e is True for e in leaves)):
+                    number, then = 0, True
+                leaves = python_list()
                 previous = node
+            if ways is not None and at < len(ways):
+                leaves.append(ways[at][1])
             title = u"Otherwise"
             words = python_list()
             status = None
             if kind == "gate":
-                title = _URMN_ORDINALS[min(number, len(_URMN_ORDINALS) - 1)]
+                title = u"Then" if then else _URMN_ORDINALS[min(number, len(_URMN_ORDINALS) - 1)]
+                then = False
                 number += 1
                 predicate, known, on_check = evidence[cond]
                 holds = known if predictions[at][2] else None
                 if not predicate:
-                    predicate = (_urmn_token("note", _urmw_corner_fallback(cond, True)),)
+                    predicate = (_urmn_token("note", _urmw_corner_fallback(cond, True, bound=None, tags=_urm_var_tags())),)
                 state, _number, told = predictions[at]
                 source = _urm_value_source("check", node, _arm, cond, uncertain=not told or state == "unknown")
                 words.append(("rule", _urmn_source_tokens(predicate, source)))

@@ -318,9 +318,12 @@
     class _URMISheetMotion(renpy.display.core.Displayable):
         """A native drag whose measured body centers and stays on screen."""
 
-        def __init__(self, child, name, off):
+        owns_body = False  # Motion objects in older saves use the sheet's original input behavior.
+
+        def __init__(self, child, name, off, owns_body=False):
             super(_URMISheetMotion, self).__init__()
             self.child, self.name, self.off = child, name, off
+            self.owns_body = owns_body
 
         def render(self, width, height, st, at):
             drag = self.child
@@ -339,13 +342,20 @@
 
         def event(self, ev, x, y, st):
             drag = self.child
-            return drag.event(ev, x - (drag.last_x or 0), y - (drag.last_y or 0), st)
+            x, y = x - (drag.last_x or 0), y - (drag.last_y or 0)
+            result = drag.event(ev, x, y, st)
+            if (result is None and self.owns_body and getattr(ev, "button", None) in (1, 4, 5)
+                    and drag.w is not None and drag.h is not None and 0 <= x < drag.w and 0 <= y < drag.h):
+                import pygame_sdl2
+                if ev.type in (pygame_sdl2.MOUSEBUTTONDOWN, pygame_sdl2.MOUSEBUTTONUP):
+                    raise renpy.IgnoreEvent()
+            return result
 
         def visit(self):
             return [self.child]
 
-    def urmi_sheet_anchor(name, off):
-        return lambda child: _URMISheetMotion(child, name, off)
+    def urmi_sheet_anchor(name, off, owns_body=False):
+        return lambda child: _URMISheetMotion(child, name, off, owns_body)
 
     def urmi_sheet_dropped(name):
         def dropped(drags, _target):
@@ -388,36 +398,55 @@
 
         return lambda child: _URMISheetPosition(child, coordinates)
 
-    def urmi_sheet_header(title, page, room):
+    def urmi_sheet_header(title, page, room, title_height=0, history=False, subtitle=None):
         icon, spacing = urmk_px(40), urmk_px(4)
         buttons = 6 * icon + 5 * spacing
+        history_width = 0
+        if history:
+            _height, pad, size = URMK_BUTTON_SIZE["small"]
+            history_width = urmk_text_width(u"History", "urmk_%s_medium" % size) + 2 * urmk_px(pad) + urmk_px(8)
+            buttons += history_width + spacing
         back = icon + urmk_px(8) if page else 0
-        compact = room < buttons + urmk_px(48)
-        title_room = max(1, room - back - (0 if compact else buttons + urmk_px(8)))
         # The bold kit style gives a conservative fit for the existing
         # medium-weight heading, including at larger text settings.
-        w = urmk_text_width(title, "urmk_l") + back
+        # Leave the tagged title room for the renderer's glyph placement
+        # at the edge of the row (7.3 can wrap at the measured width).
+        w = urmk_text_width(title, "urmk_l")
+        if subtitle:
+            w = max(w, urmk_text_width(subtitle, "urmk_s"))
+        w += back + (urmk_px(8) if title_height else 0)
+        compact = (room < buttons + urmk_px(48) or
+                   bool((title_height or history) and w + buttons + urmk_px(8) > room))
+        title_room = max(1, room - back - (0 if compact else buttons + urmk_px(8)))
         minimum = max(buttons, w) if compact else w + buttons + urmk_px(8)
-        height = urmk_px(48)
+        height = max(urmk_px(48), title_height)
         if compact:
-            per_row = max(1, (room + spacing) // max(1, icon + spacing))
-            rows = (6 + per_row - 1) // per_row
-            height = max(icon, urmk_px(URMK_TEXT["l"][1] * urmk_look.text)) + urmk_px(8) + rows * icon
+            row_width, rows = 0, 1
+            widths = (icon,) * 5 + ((history_width + spacing + icon,) if history else (icon,))
+            for width in widths:
+                if row_width and row_width + spacing + width > room:
+                    rows, row_width = rows + 1, 0
+                row_width += (spacing if row_width else 0) + width
+            height = max(icon, urmk_px(URMK_TEXT["l"][1] * urmk_look.text), title_height) + urmk_px(8) + rows * icon
         return int(min(room, minimum)), compact, title_room, height
 
-    def urmi_fit_line(words, room, style):
+    def urmi_fit_line(words, room, style, literal=False):
         """Keep a one-line label clear of the buttons beside it."""
 
-        if urmk_text_width(words, style) <= room:
-            return words
+        def render(text):
+            return text.replace(u"{", u"{{") if literal else text
+
+        shown = render(words)
+        if urmk_text_width(shown, style) <= room:
+            return shown
         lo, hi = 0, max(0, len(words) - 4)
         while lo < hi:
             n = (lo + hi + 1) // 2
-            if urmk_text_width(urmi_cut(words, n + 3), style) <= room:
+            if urmk_text_width(render(urmi_cut(words, n + 3)), style) <= room:
                 lo = n
             else:
                 hi = n - 1
-        return urmi_cut(words, lo + 3)
+        return render(urmi_cut(words, lo + 3))
 
     def urmi_ladder_width(rows):
         w = 0
@@ -449,7 +478,8 @@
         ui = _urmp_bucket("ui")
         for key in (("rung", name), ("preview", name), ("more", name),
                     ("delete", name), ("box", name), ("box_error", name),
-                    ("set", name), ("sheet moved", name)):
+                    ("set", name), ("sheet moved", name), ("tag draft", name),
+                    ("history", name)):
             ui.pop(key, None)
         scroll = _urmp_bucket("sheet_scroll")
         scroll.pop((name, False), None)
@@ -523,7 +553,7 @@
         return ui[("preview", name)]
 
     def urmi_preview_set(name, value):
-        """Look at a value before setting it: the knob, a rung, a side."""
+        """Look at a side before setting it."""
 
         ui = _urmp_bucket("ui")
         if value == _urmp_value(name) and type(value) is type(_urmp_value(name)):
@@ -668,54 +698,22 @@
             return u"\u201c%s\u201d" % phrase
         return None
 
-    _urmp_knob_kind = python_list()
+    def urmi_knob(name, rail):
+        """The rail moves with the pointer and sets its nearest stop on release."""
+        slots, distances, index = rail
 
-    def _urmp_knob_class():
-        """The ladder's knob, a bar's value: where it stands is the value
-        looked at; a drag or a click on the bar looks at the slot nearest.
-        Made anew at each draw, never kept by a screen (so no save holds
-        one). The class is made when first asked for: the engine's BarValue
-        is not there when a test reads the pieces alone."""
+        def commit(distance):
+            stop = min(range(len(distances)), key=lambda i: abs(distances[i] - distance))
+            value = slots[stop]
+            if value == _urmp_value(name):
+                # A release within the current stop still recentres the thumb.
+                event = renpy.game.interface.last_event
+                if event is not None and renpy.display.behavior.map_event(event, "bar_deactivate"):
+                    renpy.restart_interaction()
+            else:
+                urmi_set_ladder(name, value)
 
-        if _urmp_knob_kind:
-            return _urmp_knob_kind[0]
-
-        class _URMPKnob(BarValue):
-            def __init__(self, name, slots, distances, index):
-                self.name = name
-                self.slots = slots
-                self.distances = distances
-                self.index = index
-
-            def __eq__(self, other):
-                return isinstance(other, _URMPKnob) and (self.name, self.slots, self.distances) == (other.name, other.slots, other.distances)
-
-            def __ne__(self, other):
-                return not self.__eq__(other)
-
-            def __hash__(self):
-                return hash((self.name, self.slots, self.distances))
-
-            def changed(self, value):
-                i = min(range(len(self.distances)), key=lambda i: abs(self.distances[i] - value))
-                if self.slots[i] != urmi_preview(self.name):
-                    urmi_preview_set(self.name, self.slots[i])
-
-            def get_adjustment(self):
-                return ui.adjustment(range=float(self.distances[-1]), value=float(self.distances[self.index]),
-                                     step=1.0, page=0.0, changed=self.changed)
-
-            def get_style(self):
-                return "bar", "vbar"
-
-        _urmp_knob_kind.append(_URMPKnob)
-        return _URMPKnob
-
-    def urmi_knob(name, rail=None):
-        """The bar and the painted ladder use the same stops."""
-        if rail is None:
-            rail = urmi_ladder(name)[4]
-        return _urmp_knob_class()(name, *rail)
+        return _URMHReleaseAdjustment(distances[-1], distances[index], commit)
 
     # ---- looking at a value before Set
 
@@ -937,6 +935,7 @@
             return u"This value cannot be changed from here"
         owner, how, key = place
         old = _urmp_value(name)
+        history_before = _urmp_history_edit_before(name)
         try:
             if how == "a":
                 setattr(owner, key, value)
@@ -946,12 +945,25 @@
             return _urmp_plain(u"The game refused it: %s" % (error,), 100)
         # A save made at once has it; a frozen name holds it (the core).
         _urm_after_set(name)
+        _urmp_history_edited(history_before)
         ui = _urmp_bucket("ui")
         for k in (("preview", name), ("box", name), ("box_error", name)):
             ui.pop(k, None)
         ui[("set", name)] = (old, value)
         renpy.restart_interaction()
         return None
+
+    def urmi_set_ladder(name, value):
+        """Apply an exact numeric stop without rewriting the current value."""
+        now = _urmp_value(name)
+        if not _urm_isnum(now) or now == value:
+            return
+        if isinstance(now, float):
+            value = float(value)
+        elif isinstance(value, float) and value.is_integer():
+            value = int(value)
+        if urmi_set(name, value) is not None:
+            renpy.restart_interaction()
 
     def urmi_snapped(name):
         """Words when the game put back a value the player set here (a value
@@ -1001,6 +1013,48 @@
 
     # ---- the type-in box: a click on the value (Search's box, on the kit)
 
+    def urmi_tag_open(name):
+        return urmi_ui(("tag draft", name)) is not None
+
+    def urmi_tag_start(name):
+        if urmi_box_open(name):
+            urmi_box_close(name)
+        _urmp_bucket("ui").pop(("more", name), None)
+        urmi_ui_set(("tag draft", name), _urm_var_tag(name, u""))
+
+    def urmi_tag_cancel(name):
+        _urmp_bucket("ui").pop(("tag draft", name), None)
+        renpy.restart_interaction()
+
+    def urmi_sheet_back(name, close):
+        if urmi_ui(("history", name)):
+            return Function(urmi_history_open, name, False)
+        if urmi_tag_open(name):
+            return Function(urmi_tag_cancel, name)
+        return Function(urmi_box_close, name) if urmi_box_open(name) else close
+
+    def urmi_tag_box(name):
+        boxes = _urmp_bucket("tag boxes")
+        if name not in boxes:
+            class _URMPTagBox(InputValue):
+                default = True
+                editable = True
+
+                def get_text(self):
+                    return urmi_ui(("tag draft", name), u"")
+
+                def set_text(self, words):
+                    urmi_ui_set(("tag draft", name), _urm_var_tag_line(words))
+
+                def enter(self):
+                    draft = self.get_text()
+                    urmi_tag_cancel(name)
+                    _urm_var_tag_set(name, draft)
+                    raise renpy.IgnoreEvent()
+
+            boxes[name] = _URMPTagBox()
+        return boxes[name]
+
     def urmi_box(name):
         """The words typed into the sheet's box (an InputValue): Enter sets
         them, and is taken here, so it never reaches the story behind. One
@@ -1040,6 +1094,8 @@
     def urmi_box_start(name, flag=False):
         """Open the box, filled with the value now (a number or words)."""
 
+        if urmi_tag_open(name):
+            urmi_tag_cancel(name)
         kind = urmi_kind(name, flag)
         if kind not in ("int", "float", "text"):
             return
@@ -1138,7 +1194,8 @@
         plainly ("Carol love +1"), or "no change"."""
 
         p = urm_panel(name)
-        title = urmi_sheet_title(name)
+        tag = _urm_var_tag(name)
+        title = urmi_sheet_title(name) if tag is None else tag.replace(u"{", u"{{")
         out = python_list()
         for n, (words, chips) in enumerate(p.win_now):
             said = python_list()
@@ -1466,6 +1523,11 @@
             out.append(u"%sreturn" % pad)
 
     def _urmp_code(r):
+        return u"\n".join(_urmp_code_lines(r))
+
+    def _urmp_code_lines(r):
+        """A place's script lines; the place itself is line 0, or line 1
+        for a menu's option (line 0 is its menu)."""
         out = python_list()
         if r.kind == "option":
             out.append(u"menu:")
@@ -1486,7 +1548,7 @@
                     _urmp_stmt_code(child, 1, out, 24)
             elif r.other_kind == "elif":
                 out.append(u"elif ...")
-        return u"\n".join(out)
+        return out
 
     def urmi_rung_code(g):
         """The script lines of a rung's biggest place."""
@@ -1529,13 +1591,14 @@
         for kind, detail in urmi_more_items(rung, urmi_deletable(name, flag)):
             if kind == "code":
                 row = rung.big
-                detail = _urmp_exact_code(row) if row.source else (detail, ((0, 1),))
+                detail = _urmp_exact_code(row) if row.source else (
+                    _urmp_code_lines(row), ((1, 2),) if row.kind == "option" else ((0, 1),))
             items.append((kind, detail))
         return items
 
     def _urmp_exact_code(row):
         if row.kind == "option":
-            return (_urmp_code(row), ((1, 2),))
+            return (_urmp_code_lines(row), ((1, 2),))
         lines = python_list()
         marked = ()
         for at, (cond, block) in enumerate(row.node.entries):
@@ -1547,7 +1610,7 @@
                 marked = ((len(lines) - 1, len(lines)),)
             for child in (block or ())[:3]:
                 _urmp_stmt_code(child, 1, lines, len(lines) + 4)
-        return (u"\n".join(lines), marked)
+        return (lines, marked)
 
     def urmi_rung_replay(g):
         """A scene that can start without supplying label arguments."""

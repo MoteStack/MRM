@@ -53,11 +53,6 @@ init 999 python:
             # Unused since the successors moved to the shared story graph,
             # which remembers them; kept because tests clear it by name.
             self.succ = python_dict()
-            # The map's text sizes: (text, size, room, bold) -> (w, h), for
-            # one layout; and whether the engine can be asked for them
-            # (None: not tried yet).
-            self.sizes = python_dict()
-            self.engine = None
 
     _urmm_st = _URMMState()
 
@@ -175,8 +170,7 @@ init 999 python:
     #       with no else - with "When nothing is left to pick" under it.
     #   every option tested    _URMM_NONE, shown as "If none apply". The
     #       label carries the options' tests (a _URMSGNote, each wanted
-    #       False), so whoever draws it can say whether that way is open
-    #       as the game stands (_urmm_none_open).
+    #       False).
     _URMM_SKIP = u"\x02"
     _URMM_SKIP_WHEN = u"When nothing is left to pick"
     _URMM_NONE = u"\x03"
@@ -203,20 +197,6 @@ init 999 python:
             return _URMSGNote(_URMM_NONE, tuple(tests))
         return None
 
-    def _urmm_none_open(label):
-        """
-        Whether the way "If none apply" is open as the game stands: True
-        only when every option's test is known to fail right now. False
-        when at least one holds - and when that cannot be read (a test
-        with a call in it, a name that does not exist yet). That is how
-        the user's pick 2a was put: at full strength only when no option's
-        test holds right now. It is the one place where "cannot be told"
-        is drawn faded; a row of chips behind a check is not (UX.md rule
-        21, _urmm_fill).
-        """
-
-        return _urmm_holds((label,)) is True
-
     def _urmm_way_tag(at, block):
         """_urmm_target_tag for a way of a check: where its arm jumps to.
         For a python jump made only sometimes, the label it jumps to."""
@@ -225,14 +205,6 @@ init 999 python:
             label = _urmsg_fact(at).label
             return (u"\x01" + label) if label else u""
         return _urmm_target_tag(block)
-
-    def _urmm_way_kind(is_if, label):
-        """The kind of box a way of a split gets: a choice, or a branch
-        (a check's way, and the way past a menu)."""
-
-        if is_if or label.startswith((_URMM_SKIP, _URMM_NONE)):
-            return "branch"
-        return "choice"
 
     def _urmm_text_menu(node):
         """A menu whose every option only says something and carries on."""
@@ -785,3 +757,9 @@ init 999 python:
                          _urm_words("checked later: ") + _urm_colorize(text)
                          + " " + _urm_words("(%s)" % where)))
         return rows
+
+    # ---- shared with the cards (34_words)
+
+    def urm_map_esc(text):
+        """For text drawn with substitute False: only text tags need escaping."""
+        return (u"%s" % (text,)).replace("{", "{{")

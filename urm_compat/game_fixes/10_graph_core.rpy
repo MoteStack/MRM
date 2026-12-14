@@ -920,6 +920,61 @@ init 999 python:
                         return True
         return False
 
+    # ---- a sound cue: a custom statement that changes no flow and no value
+    #
+    # The engine's own play, queue and stop statements, handed only
+    # literals and plain names (a sound kept in a variable, a volume
+    # setting): they start or stop a sound and go on to the next line.
+    # Read from the parse the engine stored, never from the game's own
+    # parser; a game that registered its own `play` is not one of them.
+    # Every reader that walks a way's lines passes one as it passes a
+    # picture (Story line's routes, the card's line counts and effects).
+
+    _URMSG_SOUND_HANDLERS = frozenset((
+        "execute_play_music", "execute_play_sound", "execute_queue_music",
+        "execute_queue_sound", "execute_stop_music", "execute_stop_sound",
+    ))
+
+    def _urmsg_plain_value(tree):
+        """A literal, or a store name read as it is (name, a.b.c)."""
+        if _urmsg_literal(tree)[0]:
+            return True
+        while _urmsg_kind_of(tree) == "Attribute":
+            tree = tree.value
+        return _urmsg_kind_of(tree) == "Name"
+
+    def _urmsg_sound_operand(key, value):
+        if value is None or type(value) is bool:
+            return True
+        if not isinstance(value, _urmsg_texts):
+            return False
+        try:
+            tree = _urmsg_parse(value.strip(), "eval").body
+        except Exception:
+            return False
+        if key == "file" and _urmsg_kind_of(tree) in ("List", "Tuple"):
+            return _urm_builtins.all(_urmsg_plain_value(item) for item in tree.elts)
+        return _urmsg_plain_value(tree)
+
+    def _urmsg_sound_cue(node):
+        """True for the engine's own sound statement with plain operands."""
+        if _urmsg_kind(node) != _URMSG_K_USER:
+            return False
+        parsed = getattr(node, "parsed", None)
+        if not parsed or getattr(node, "code_block", None) or getattr(node, "subparses", None):
+            return False
+        name, operands = parsed
+        if not name or name[0] not in ("play", "queue", "stop"):
+            return False
+        entry = renpy.statements.registry.get(name)
+        if not entry or entry.get("next") is not None or entry.get("post_execute") is not None:
+            return False
+        code = getattr(entry.get("execute"), "__code__", None)
+        return (code is not None and code.co_name in _URMSG_SOUND_HANDLERS
+                and _urmsg_file(code.co_filename) == "renpy/common/000statements.rpy"
+                and isinstance(operands, _urm_builtins.dict)
+                and _urm_builtins.all(_urmsg_sound_operand(key, value) for key, value in operands.items()))
+
     # ------------------------------------------------------------------
     # What a statement says, and whether an if is quiet
     # ------------------------------------------------------------------

@@ -1131,7 +1131,7 @@ init 999 python:
     # ------------------------------------------------------------------
 
     # The badge's picture, from the kit's icon font: a split, as the corner
-    # card's choices have (call_split; the route map has alt_route), a
+    # card's choices have (call_split), a
     # check mark (check), a way around what was passed over (shortcut).
     _URMB_ICON = python_dict((("in", u"\ue0b6"), ("back", u"\ue5ca"), ("skip", u"\uf060")))
     _URMB_HIDE = u"Hide until the paths meet"

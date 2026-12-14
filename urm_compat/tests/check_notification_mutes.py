@@ -151,6 +151,46 @@ label mute_probe_no_notice:
     "The street is quiet."
     return
 
+init python:
+    def mute_probe_ready():
+        return bravery_points >= 1 and mute_probe_day == 2
+
+    def mute_probe_shared_blocked():
+        return not (bravery_points >= 2 and mute_probe_day == 2)
+
+    def mute_probe_shared_opaque():
+        store.mute_probe_shared_calls += 1
+        return True
+
+    def mute_probe_shared_args(*bravery_points):
+        return bravery_points
+
+    def mute_probe_shared_kwargs(**bravery_points):
+        return bravery_points
+
+    def mute_probe_shared_identity():
+        return 1000 is 1000
+
+    def mute_probe_shared_literal():
+        return u"mute_probe_school"
+
+label mute_probe_leaving:
+    "Before a check whose way leaves."
+    if bravery_points >= 1:
+        jump mute_probe_school
+    if mute_probe_day == 2:
+        "Second."
+    else:
+        "Third."
+    "After."
+
+label mute_probe_helper_written:
+    "Before the written helper check."
+    $ mute_probe_day = 3
+    if mute_probe_ready():
+        "Ready."
+    "After."
+
 label mute_probe_round4:
     menu:
         "Cross the bridge after checking the rail and the walkway":
@@ -169,6 +209,22 @@ label mute_probe_round4:
 label readability_hidden_scene:
     return
 """
+# A registered statement (play) does not parse offline (FINDINGS, "Offline,
+# show screen x"), so this scene is loaded in the engine by the probe.
+HELPER_SCRIPT = """
+label mute_probe_helper:
+    "Before the helper check."
+    if mute_probe_ready():
+        "Ready."
+    if bravery_points >= 1:
+        "One."
+        play sound "door.ogg" fadein mute_probe_fade
+        "Two."
+    else:
+        "Else."
+    "After."
+"""
+
 SCRIPT += (
     '\nlabel mute_probe_capped:\n    "Before many checks."\n'
     + '    if bravery_points >= 1:\n        "Inside."\n' * 14
@@ -293,6 +349,155 @@ init 1999 python:
             renpy.style.rebuild()
             renpy.display.screen.prepare_screens()
             del store.readability_points, store.readability_ready, store.readability_extra, store.readability_route
+
+    def _mup_shared_truth(check):
+        old = store.bravery_points, store.mute_probe_day
+        store.bravery_points, store.mute_probe_day = 2, 2
+        store.mute_probe_shared_calls = 0
+        try:
+            parse = lambda text: _urm_ast.parse(text, mode="eval").body
+            def panel_truth(text, earlier=()):
+                row = _URMPRow()
+                row.cond, row.earlier = text, earlier
+                return _urmp_check_state(row, "bravery_points", 2)
+
+            condition = "bravery_points >= 2 and not mute_probe_shared_blocked()"
+            check("Check ahead and shared truth read the same verified helper",
+                  _urmn_test(parse(condition), {}) is True and _urm_truth(condition) is True)
+            tokens = _urmn_rule(parse(condition), {})
+            operators = [words for role, words, _ in (tokens or ()) if role == "operator"]
+            check("double negation keeps the helper's logical group", operators == [u"AND (", u"AND", u")"],
+                  repr(operators))
+            store.bravery_points = 1
+            check("the exact panel check reads the candidate inside the helper without writing it",
+                  panel_truth(condition) is True and store.bravery_points == 1)
+            opaque_first = "mute_probe_shared_opaque() or not mute_probe_shared_blocked()"
+            helper_first = "not mute_probe_shared_blocked() or mute_probe_shared_opaque()"
+            check("a known leading operand skips an opaque call across shared and panel truth",
+                  _urm_truth("True or mute_probe_shared_opaque()") is True
+                  and panel_truth(helper_first) is True)
+            check("an earlier opaque call keeps the shared and panel verdicts unknown",
+                  _urm_truth(opaque_first) is None
+                  and panel_truth(opaque_first) is None)
+
+            class ProbePanelValue(object):
+                def __len__(self):
+                    store.mute_probe_shared_calls += 1
+                    return 1
+
+                def __nonzero__(self):
+                    store.mute_probe_shared_calls += 1
+                    return False
+
+                __bool__ = __nonzero__
+
+                @property
+                def ready(self):
+                    store.mute_probe_shared_calls += 1
+                    return False
+
+                def __getitem__(self, key):
+                    store.mute_probe_shared_calls += 1
+                    return False
+
+                def __eq__(self, other):
+                    store.mute_probe_shared_calls += 1
+                    return False
+
+            store.mute_probe_shared_input = ProbePanelValue()
+            try:
+                earlier_values = ("len(mute_probe_shared_input) == 0", "mute_probe_shared_input",
+                                  "mute_probe_shared_input.ready", "mute_probe_shared_input[0]",
+                                  "mute_probe_shared_input == 0")
+                for prior in earlier_values:
+                    check("an earlier unverified value stays neutral in a helper chain: " + prior,
+                          panel_truth(condition, (prior,)) is None and store.mute_probe_shared_calls == 0)
+                check("a decided earlier clause skips a game hook and permits the selected helper",
+                      panel_truth(condition, ("False and mute_probe_shared_input[0]",)) is True
+                      and store.mute_probe_shared_calls == 0)
+                row = _URMPRow()
+                row.earlier = ()
+                row.cond = "False and mute_probe_shared_input.ready and not mute_probe_shared_blocked()"
+                check("describing a blocked helper branch cannot invoke an unread attribute",
+                      _urmp_check_state(row, "bravery_points", 2) is False
+                      and _urmp_blocking_value(row, "bravery_points", 2) is None
+                      and store.mute_probe_shared_calls == 0)
+            finally:
+                del store.mute_probe_shared_input
+
+            store.mute_probe_shared_left = store.mute_probe_shared_right = [1]
+            try:
+                identity_conditions = (
+                    "mute_probe_shared_left is mute_probe_shared_right",
+                    "store.mute_probe_shared_left is store.mute_probe_shared_right",
+                    "store.mute_probe_shared_left is mute_probe_shared_right",
+                    "mute_probe_shared_left is mute_probe_shared_right is store.mute_probe_shared_left",
+                )
+                for same in identity_conditions:
+                    check("generic store identity recognizes a shared list: " + same, panel_truth(same) is True)
+                check("a check without a helper still reads ordinary list length",
+                      panel_truth("len(mute_probe_shared_left) == 1") is True)
+                store.mute_probe_shared_right = [1]
+                check("rebinding a store name updates its direct identity verdict",
+                      _urm_builtins.all(panel_truth(same) is False for same in identity_conditions))
+            finally:
+                del store.mute_probe_shared_left, store.mute_probe_shared_right
+
+            check("a selected elif cannot assume an opaque earlier branch leaves its values alone",
+                  panel_truth("False", ("mute_probe_shared_opaque()",)) is None
+                  and panel_truth("False", ("False",)) is False
+                  and panel_truth("True", ("True",)) is False)
+            for call in ("mute_probe_shared_args()", "mute_probe_shared_kwargs()"):
+                check("a variadic parameter cannot stand for a store name in " + call,
+                      _urm_truth(call) is None and panel_truth(call) is None
+                      and _urmsg_bound_body(parse(call)) is None
+                      and _urmnm_route_literal_result(parse(call)) == (False, None))
+            literal_call = parse("mute_probe_shared_literal()")
+            check("the same binding proof still reads ordinary literal helper effects and destinations",
+                  _urmsg_bound_body(literal_call) is not None
+                  and _urmnm_route_literal_result(literal_call) == (True, u"mute_probe_school"))
+            check("compiled numeric identity stays unknown while singleton identity is known",
+                  _urm_truth("mute_probe_shared_identity()") is None
+                  and panel_truth("mute_probe_shared_identity()") is None
+                  and panel_truth("1000 is 1000 and mute_probe_shared_literal()") is None
+                  and panel_truth("None is None and True is not 1 and mute_probe_shared_literal()") is True
+                  and _urmn_test(parse("None is None and True is not 1"), {}) is True)
+            previous = store.mute_probe_shared_args
+            try:
+                store.mute_probe_shared_args = store.mute_probe_shared_opaque
+                check("rebinding an earlier call keeps the panel check uncertain",
+                      panel_truth("mute_probe_shared_args() or True") is None)
+            finally:
+                store.mute_probe_shared_args = previous
+
+            class ProbeCustomValue(int):
+                def __nonzero__(self):
+                    store.mute_probe_shared_calls += 1
+                    return True
+
+                __bool__ = __nonzero__
+
+            check("a snapshot's custom value stays unknown and no game truth hook runs",
+                  _urmn_test(parse("bravery_points"), {"bravery_points": ProbeCustomValue(1)}) is None
+                  and store.mute_probe_shared_calls == 0)
+
+            def type_matches(cls, other):
+                store.mute_probe_shared_calls += 1
+                return False
+
+            if renpy.version_tuple[0] < 8:
+                type_name, value_name = b"ObservedType", b"ObservedValue"
+            else:
+                type_name, value_name = "ObservedType", "ObservedValue"
+            meta = type(type_name, (type,), {"__eq__": type_matches, "__hash__": type.__hash__})
+            store.bravery_points = 2
+            store.mute_probe_day = meta(value_name, (object,), {})()
+            check("unsupported game types stay unknown without invoking metaclass equality",
+                  _urm_truth(condition) is None and panel_truth(condition) is None
+                  and store.mute_probe_shared_calls == 0)
+        finally:
+            store.bravery_points, store.mute_probe_day = old
+            del store.mute_probe_shared_calls
 
     def _mup_condition_meaning(check, pic):
         saved_random = getattr(store, "random", None)
@@ -641,6 +846,38 @@ init 1999 python:
             check("a dynamic subscript is opaque even when its container and key are ignored", path_rows())
             at("capped")
             check("a capped chain is still announced", path_rows() and urm_corner_mute_key() is None)
+            # Blossom of Pleasure 0.424: a test that calls a one-line helper,
+            # then a separate check whose way plays a sound.
+            renpy.load_string(_mup_helper_fixture, filename="mute_probe_helper.rpy")
+            at("helper")
+            helper = _urmn_check_model(_urm_read_chain(_urm_gate_ahead()))
+            said = [words for row in helper[:1] for _kind, tokens in row[4] for _role, words, _op in tokens]
+            check("a one-line helper's test is read as its own words and holds now",
+                  len(helper) == 3 and any("bravery_points" in w for w in said)
+                  and not any("game check" in w for w in said) and helper[0][2] == "met",
+                  repr((said, [row[:3] for row in helper])))
+            check("a plain sound cue in a way keeps both ways' line counts",
+                  [row[1] for row in helper[1:]] == [(2, 0), (1, 0)], repr([row[:3] for row in helper]))
+            check("a separate check the story reaches either way is titled Then",
+                  [row[0] for row in helper] == ["First", "Then", "Otherwise"], repr([row[0] for row in helper]))
+            at("helper")
+            drawn, _buttons = _mup_draw("urm_corner", pic("separate_then"))
+            drawn = [w[0] for w in drawn]
+            check("the drawn card says First, Then and Otherwise, the helper's test and three counts",
+                  "Then" in drawn and "First" in drawn and "Otherwise" in drawn
+                  and any("bravery_points" in w for w in drawn) and not any("game check" in w for w in drawn)
+                  and drawn.count("1 line") + drawn.count("2 lines") == 3, repr(drawn))
+            at("separate")
+            titles = [row[0] for row in _urmn_check_model(_urm_read_chain(_urm_gate_ahead()))]
+            check("two separate one-way checks read First, Then", titles == ["First", "Then"], repr(titles))
+            at("leaving")
+            titles = [row[0] for row in _urmn_check_model(_urm_read_chain(_urm_gate_ahead()))]
+            check("a check reached only when the one before leaves reads on as Second",
+                  titles == ["First", "Second", "Otherwise"], repr(titles))
+            at("helper_written")
+            written = _urmn_check_model(_urm_read_chain(_urm_gate_ahead()))
+            check("a value the helper reads, written on the way, makes its answer not told",
+                  len(written) == 1 and written[0][2] is None, repr([row[:3] for row in written]))
             persistent._urm_lists = None
 
             def summary(name, values):
@@ -791,6 +1028,7 @@ init 1999 python:
             _mup_minimize(at, check, pic)
             _mup_round4(check, pic)
             _mup_condition_meaning(check, pic)
+            _mup_shared_truth(check)
             config.skipping = None
 
             _urm_setting_set("urmcAlerts", ("bravery_points",))
@@ -877,6 +1115,7 @@ init 1999 python:
             del store.bravery_points, store.mute_probe_day, store.mute_probe_stats
 '''
 
+PROBE_CODE += "\n    _mup_helper_fixture = %r\n" % HELPER_SCRIPT
 PROBE_FILES = {"mute_probe.rpy": SCRIPT.encode("utf-8")}
 PROBE_ENTRY = "_mup_probe"
 PROBE_PIC_ENV = "URMMUP_PICTURES"

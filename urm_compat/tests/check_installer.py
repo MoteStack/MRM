@@ -155,18 +155,14 @@ PROBE = u'''init 1999 python:
         _l.append("maze_tie_earlier=%r" % (_tp is renpy.game.script.lookup("urmprobe_tie_earlier") or getattr(_tp, "name", _tp),))
         # The mirrored paths of Now and Then (the user's report, 2026-11-20):
         # two ways that share a scene one option goes around meet BEHIND
-        # that scene, and the menu after the meeting point is on the map
-        # once - it was there once per way.
+        # that scene.
         _mm = [n for n in renpy.game.script.lookup("urmprobe_mirror").block
                if isinstance(n, renpy.ast.If)][0]
         _mmp = _urmm_plan(_mm, [b for _c, b in _mm.entries])[1]
-        _mmv = urm_map_build(renpy.game.script.lookup("urmprobe_mirror"), _ix)
-        _mmq = [b.title for b in _mmv.boxes if b.title in ("Q", "R")]
-        _l.append("map_mirror_once=%r" % ((_mmp is renpy.game.script.lookup("urmprobe_mirror_main") and _mmq == ["Q", "R"]) or (getattr(_mmp, "name", _mmp), _mmq),))
-        # Idea 7: the map opened inside a called scene. THIS engine's own
-        # context is given a place in the probe's called scene and the call
-        # it would be inside; the map must lead both ways back to the
-        # caller, where they meet, and say "Ending" only there.
+        _l.append("maze_mirror_meets_behind=%r" % (_mmp is renpy.game.script.lookup("urmprobe_mirror_main") or getattr(_mmp, "name", _mmp),))
+        # Idea 7: inside a called scene. THIS engine's own context is given
+        # a place in the probe's called scene and the call it would be
+        # inside; the walk reads the call it is in.
         _ctx = renpy.game.context()
         _kc = _ctx.current
         _kr = list(_ctx.return_stack)
@@ -175,29 +171,11 @@ PROBE = u'''init 1999 python:
             _ctx.return_stack = [renpy.game.script.lookup("urmprobe_caller_back").name]
             _lv = _urmsg_live_stack()
             _l.append("live_stack_read=%r" % ([getattr(_n, "name", None) for _n in _lv] == ["urmprobe_caller_back"] or _lv,))
-            _cv7 = urm_map_build(None, _ix)
-            _cb7 = [(b.kind, b.title, [c[0] for c in b.chips], b.note) for b in _cv7.boxes if b.kind != "here"]
-            _l.append("map_called_scene=%r" % (_cb7 == [("choice", "E", ["urmprobe_e: 1"], None), ("choice", "F", [], None), ("merge", "Paths meet again", ["urmprobe_back: 1"], "Ending")] or _cb7,))
         finally:
             _ctx.current = _kc
             _ctx.return_stack = _kr
-        # Route map: the screen exists, it is in the URM+ menu with Alt+G,
-        # and the probe maze lays out as 3 routes into one merge box, with
-        # what it decides later in words.
-        _l.append("map_screen=%r" % (renpy.has_screen("urm_route_map"),))
-        _l.append("map_in_menu=%r" % (("alt_K_g", "story_line") in _urm_keys() and "route_map" not in [e.name for e in _urm_entries()],))
-        _mv = urm_map_build(_mz, _ix)
-        _ml = [b.title for b in _mv.boxes if not b.children and b.kind == "choice"]
-        _l.append("map_routes=%r" % (_mv.empty is None and _ml == ["A", "C", "D"] and [b.kind for b in _mv.boxes].count("merge") == 1 and _mv.width > 0 and len(_mv.bars) > 0 or (_mv.empty, _ml),))
-        _l.append("map_here_label=%r" % ([b.title for b in _mv.boxes if b.kind == "here"] == ["urmprobe_maze"] or [b.title for b in _mv.boxes if b.kind == "here"],))
-        # The map's rows and box heights come from the engine's own text
-        # layout (Text.size, as URM itself measures); counting characters
-        # is only the way out when the engine cannot be asked. On every
-        # engine here it must be the engine that answered, and every box
-        # must be exactly as high as its parts added up.
-        _l.append("map_text_from_engine=%r" % (_urmm_st.engine is True or _urmm_st.engine,))
-        _l.append("map_rows_fit=%r" % (all(b.dot or b.h == _urmm_box_h(b, urmk_px_cut) and b.h >= 2 * urmk_px_cut(8) + sum(r[3] for r in b.rows) for b in _mv.boxes) or [(b.title, b.h) for b in _mv.boxes],))
-        _l.append("map_later=%r" %(list(_mv.later) == [u"At urmprobe_done the game checks: urmprobe_x is 1  \\u00b7  not set yet"] or list(_mv.later),))
+        # Story line has Alt+G; the retired Route map is not in the menu.
+        _l.append("story_line_has_alt_g=%r" % (("alt_K_g", "story_line") in _urm_keys() and "route_map" not in [e.name for e in _urm_entries()],))
         # The soft chip (the user's pick 1a, 2026-11-21) in our own palette
         # (the screen kit, 16_kit; 1a, 2026-11-22): a solid pill made by our
         # own code as an image this engine decodes, made once per colour,
@@ -213,11 +191,7 @@ PROBE = u'''init 1999 python:
         _kb = urmk_back('window', 'warn')
         _ksz = _kb.image.image.load().get_size()
         _l.append("kit_ready=%r" % ((all(renpy.loadable(_kf) for _kf in URMK_FONTS.values()) and renpy.loadable(URMK_ICON_FONT) and _ksz[0] > 2 * urmk_px(14) and _kb.bottom > _kb.top >= 0 and renpy.has_screen('urmk_window') and renpy.has_screen('urmal_alert')) or (_ksz, _kb.top, _kb.bottom),))
-        # Idea 13 (the user's picks 1a, 2a, 3b): the way out of a hub says
-        # what it takes; a menu whose every option has a test has the way
-        # "If none apply", faded until no test holds on THIS engine's
-        # store; a custom statement with content inside leaves a "?" - in
-        # a box, and on the line where there is nothing else to say. No
+        # Idea 13: a custom statement with content inside is told apart. No
         # game here registers such a statement, so two are made by hand
         # from this engine's own class and put after two statements of the
         # probe's story for the length of the check.
@@ -234,22 +208,11 @@ PROBE = u'''init 1999 python:
             _u.block = [(_an.filename, _an.linenumber, "content", [])]
             _u.next = _an.next
             _us.append((_an, _an.next, _u))
-        _w13 = lambda _v: [(b.kind, b.title, b.sub, [c[0] for c in b.chips], [k for k, _t in b.badges], b.faded) for b in _v.boxes if b.kind in ("choice", "branch")]
         try:
             for _an, _nx, _u in _us:
                 _an.next = _u
             _urmsg_reset()
             _l.append("custom_statement_told=%r" % ([_urmsg_closed(_u) for _an, _nx, _u in _us] == [True, True] and not _urmsg_closed(_hm),))
-            _v13 = urm_map_build(_hm, _ix)
-            _b13 = _w13(_v13)
-            _l.append("map_idea13_ways=%r" % (_b13 == [("choice", "I", None, ["urmprobe_i: 1"], [], False), ("branch", "Otherwise", "When nothing is left to pick", ["urmprobe_out: 1"], ["code"], False), ("choice", "J (if urmprobe_j >= 3)", None, ["urmprobe_jj: 1"], [], False), ("choice", "K (if urmprobe_k >= 3)", None, ["urmprobe_kk: 1"], [], False), ("branch", "If none apply", None, [], [], True), ("choice", "L", None, ["urmprobe_l: 1"], [], False), ("choice", "M", None, [], [], False)] or _b13,))
-            _l.append("map_idea13_mark_on_line=%r" % ([t for _x, _y, t in _v13.codes] == ["The game runs its own code here"] and not [b.title for b in _v13.boxes if not b.dot and not (b.title or b.chips or b.note)] or list(_v13.codes),))
-            store.urmprobe_j = 0
-            store.urmprobe_k = 0
-            _f13 = [b.faded for b in urm_map_build(_hm, _ix).boxes if b.title == "If none apply"]
-            store.urmprobe_k = 5
-            _f13 += [b.faded for b in urm_map_build(_hm, _ix).boxes if b.title == "If none apply"]
-            _l.append("map_idea13_none_follows_game=%r" % (_f13 == [False, True] or _f13,))
         finally:
             for _an, _nx, _u in _us:
                 _an.next = _nx
@@ -531,11 +494,10 @@ PROBE = u'''init 1999 python:
     except Exception as _e:
         _l.append("ERROR=%r" % (_e,))
     # Last, because it readies styles and screens the way the engine only
-    # does after init: the route map's screen is built by THIS engine from
-    # the probe maze's map - every expression in it evaluated, every
-    # displayable made. A screen that parses can still fail here (a name,
-    # a property this engine does not know), and the player would meet
-    # that as an error screen on opening the map.
+    # does after init: our screens are built by THIS engine - every
+    # expression in them evaluated, every displayable made. A screen that
+    # parses can still fail here (a name, a property this engine does not
+    # know), and the player would meet that as an error screen.
     try:
         for _st in list(getattr(renpy.translation, "deferred_styles", ())):
             _st.apply()
@@ -586,8 +548,8 @@ PROBE = u'''init 1999 python:
             store.urm_corner_view, store.urm_branch_view = _hk
         # The URM+ button (17_hub), built by THIS engine from what the
         # features of this build registered: the menu open shows every entry
-        # it was given and binds the registered keys (Alt+G for the route
-        # map) and Alt+U; the settings window shows its sections and the
+        # it was given and binds the registered keys (Alt+G for Story
+        # line) and Alt+U; the settings window shows its sections and the
         # rows of the first, each with This game and All games. Built in
         # the context the story runs in (rollback on), and in one a game's
         # menu runs in (save, load, preferences, history; H hides the
@@ -626,19 +588,10 @@ PROBE = u'''init 1999 python:
         # Alt+U is no key of this engine's own (URM's screens: run_tests 4u).
         _ku = [n for n, keys in config.keymap.items() if "alt_K_u" in (keys or ())]
         _l.append("hub_key_free=%r" % (not _ku or _ku,))
-        _urmm_st.view = urm_map_build(_mz, _ix)
-        _sd = renpy.display.screen.ScreenDisplayable(renpy.display.screen.get_screen_variant("urm_route_map"), None, "screens")
-        _sd.scope["_scope"] = None
-        _sd.update()
-        _l.append("map_screen_builds=%r" % (len(_urmm_st.view.boxes) > 0,))
-        # ... and drawn by THIS engine: the part that shows the boxes keeps
-        # the room under the header, whatever the game's own scrollbar
-        # style says (Star Periphery's has no height: its bar took the
-        # whole map, 2026-11-21). A bar takes at most URM's 15 px.
-        # (no window: the engine refuses a render only in developer mode, as
-        # lint runs are; text asks the renderer for its scale and textures -
-        # a stand-in, as check_pins.py does; solids and frames only fill
-        # their room here, as in research/preview/tools/map_trace.rpy)
+        # Drawing without a window, for the screens below: the engine
+        # refuses a render only in developer mode, as lint runs are; text
+        # asks the renderer for its scale and textures - a stand-in, as
+        # check_pins.py does; solids and frames only fill their room here.
         def _urm_fill_render(self, width, height, st, at):
             return renpy.display.render.Render(int(max(self.style.xminimum or 0, width)), int(max(self.style.yminimum or 0, height)))
         class _URMProbeDraw(object):
@@ -682,82 +635,9 @@ PROBE = u'''init 1999 python:
 
             def __getattr__(self, name):
                 raise AttributeError("probe draw: " + name)
-        _il = renpy.display.imagelike
-        _ip = (config.developer, renpy.display.draw, _il.Solid.render, _il.Frame.render)
-        try:
-            config.developer = False
-            if renpy.display.draw is None:
-                renpy.display.draw = _URMProbeDraw()
-            _il.Solid.render = _il.Frame.render = _urm_fill_render
-            _rr = renpy.display.render.render(_sd, config.screen_width, config.screen_height, 0, 0)
-        finally:
-            config.developer, renpy.display.draw, _il.Solid.render, _il.Frame.render = _ip
-        _vv = []
-        _rq = [_rr]
-        while _rq:
-            _rc = _rq.pop()
-            for _c in _rc.children:
-                if isinstance(_c[0], renpy.display.render.Render):
-                    if _c[0].render_of and isinstance(_c[0].render_of[0], renpy.display.viewport.Viewport):
-                        _vv.append(int(_c[0].height))
-                    _rq.append(_c[0])
-        _vm = _urmm_st.view
-        _vh = config.screen_height - urmk_px(70) - ((urmk_px(48) + urmk_px(30) * len(_vm.later[:6])) if _vm.later else 0)
-        _l.append("map_screen_room=%r" % ((len(_vv) == 1 and _vv[0] >= _vh - urmk_px(15)) or (_vv, _vh),))
-        # ... and from the map with the forms of idea 13 in it: a faded
-        # box, a "?" in a box, a "?" on a line.
-        _urmm_st.view = _v13
-        _sd = renpy.display.screen.ScreenDisplayable(renpy.display.screen.get_screen_variant("urm_route_map"), None, "screens")
-        _sd.scope["_scope"] = None
-        _sd.update()
-        _l.append("map_screen_builds_idea13=%r" % (len(_v13.codes) == 1 and any(b.faded for b in _v13.boxes),))
-        # The user's picks "1b2b3a" (2026-11-20), on THIS engine's store and
-        # with its own displayables. 3a: the ways of a check are titled with
-        # the test in words and a chip for what the player has - red when
-        # the test fails as things stand, green when it holds - never with
-        # "Yes", "Or" or the label a way jumps to. 2b: no ring where paths
-        # meet, and where a check that only changes lines stands right
-        # before one that splits the story there is ONE mark, the big
-        # diamond, which says both. 1b: the hover text is a bubble in the
-        # part of the map in view, beside its mark and clear of it.
-        store.urmprobe_ws = "okay"
-        store.urmprobe_wn = 2
-        _urmm_st.cache.clear()
-        _vp = urm_map_build(renpy.game.script.lookup("urmprobe_ways"), _ix)
-        _wp3 = [(b.title, b.sub, b.have) for b in _vp.boxes if b.kind == "branch"]
-        _l.append("map_picks_ways=%r" % (_wp3 == [("Urmprobe_ws is bad", None, ("you: okay", "loss")), ("Urmprobe_wn is at least 1", None, ("2/1", "gain")), ("Otherwise", None, None), ("Urmprobe_wn is at least 2", None, ("2/2", "gain")), ("Otherwise", None, None)] or _wp3,))
-        _pk = [t for _x, _y, t in _vp.picks]
-        _l.append("map_picks_marks=%r" % ((_pk == [urm_pick_tip(None), urm_pick_tip("Lines change with urmprobe_wl")] and not list(_vp.dots) and not list(_vp.marks) and not [b.title for b in _vp.boxes if b.ring]) or (_pk, list(_vp.dots), list(_vp.marks)),))
-        _shown = (config.screen_width, config.screen_height - urmk_px(70))
-        _top = (max(_vp.height, _shown[1]) - _vp.height) // 2
-        _adj = renpy.display.behavior.Adjustment()
-        _bad = []
-        _spots = [(t, x - urmk_px(16), y - urmk_px(16), urmk_px(32), urmk_px(32)) for x, y, t in _vp.picks]
-        for b in _vp.boxes:
-            for _lead, _spot, _f, _h, _cells in b.draw:
-                if _spot is not None:
-                    _spots.append(_spot)
-                for _k, _w, _t in _cells:
-                    if _k in ("check", "code"):
-                        _spots.append(_w)
-        for _spot in _spots:
-            _bw, _bx, _by, _bww, _bhh, _room = urm_map_bubble_at(_spot, _vp, 0, 0, _shown)
-            _mx, _my = _spot[1], _spot[2] + _top
-            _clear = _bx + _bww <= _mx or _mx + _spot[3] <= _bx or _by + _bhh <= _my or _my + _spot[4] <= _by
-            _in = 0 <= _bx and _bx + _bww <= _shown[0] and 0 <= _by and _by + _bhh <= _shown[1]
-            _made = urm_map_bubble(0, 0, _spot, _vp, _adj, _adj, _shown)
-            if not (_clear and _in and _bw == _spot[0] and isinstance(_made[0], renpy.display.layout.MultiBox)):
-                _bad.append((_spot, _bx, _by, _bww, _bhh, type(_made[0]).__name__))
-        _l.append("map_picks_bubble=%r" % ((len(_spots) >= 2 and not _bad) or (len(_spots), _bad[:2]),))
-        _urmm_st.view = _vp
-        _sd = renpy.display.screen.ScreenDisplayable(renpy.display.screen.get_screen_variant("urm_route_map"), None, "screens")
-        _sd.scope["_scope"] = None
-        _sd.scope["_urmmTip"] = _spots[0]
-        _sd.update()
-        _l.append("map_screen_builds_picks=%r" % (_sd.scope.get("_urmmTip") == _spots[0],))
     except Exception as _e:
         import traceback as _tb
-        _l.append("map_screen_builds=%r" % (_tb.format_exc()[-700:],))
+        _l.append("screens_build=%r" % (_tb.format_exc()[-700:],))
     # The variable sheet, our own (drawing c, 2026-11-22), built by THIS
     # engine both ways in: URM's editor (URM_modify_value, whose dialog line
     # draws it) and the Flags list's Details (urmfl_flag_dialog, on our
@@ -1100,6 +980,7 @@ PROBE = u'''init 1999 python:
                     return "said"
                 return None
 
+        _il = renpy.display.imagelike
         _dr = renpy.display.draw
         _ip = (config.developer, _dr, _il.Solid.render, _il.Frame.render)
 
@@ -1558,12 +1439,8 @@ print("probe built")
 #   - our screens are on our own layer, which the engine keeps: after its
 #     clean-out at the end of an interaction (overlay_layers cleared, the
 #     transient layers replaced) each is still there, the same object;
-#   - the URM+ menu offers its entries, the route map among them; each
+#   - the URM+ menu offers its entries, Story line among them; each
 #     entry opens, and every screen of ours then shown draws;
-#   - standing at a menu of the prop's story, Alt+G's way opens the route
-#     map on our layer: it draws its title and the menu's choices, in a
-#     part as high as the room under its header (no bar of the game's own
-#     takes it), and closes;
 #   - standing there and at the line before its check (prop_tl): both
 #     corner cards draw with their words, Take and the Story line button;
 #     Take on the way is remembered; the URM+ button draws with what the
@@ -1857,17 +1734,7 @@ ABSENT_PROBE = u'''init 1999 python:
                 index = _URMIndex()
                 index.build(_urmi_all_stmts(), 0, None)
                 _URMMemory.index = index
-
-                def map_answer():
-                    view = urm_map_build(menu, index)
-                    require(len(view.boxes) > 2, "the test menu did not draw the old map")
-                    return (tuple((box.kind, box.title, box.faded, box.x, box.y,
-                                   box.w, box.h, tuple(box.chips), tuple(box.rows))
-                                  for box in view.boxes),
-                            tuple(view.bars), tuple(view.later), view.empty)
-
                 _urmsg_reset()
-                before = map_answer()
                 urmnm_story_open()
                 try:
                     story = renpy.get_screen("urmnm_story", layer=_urmi_layer)
@@ -1881,12 +1748,11 @@ ABSENT_PROBE = u'''init 1999 python:
                     captions = [caption for caption, _condition, block in menu.items if block and caption]
                     require(captions and all(caption in words for caption in captions),
                             ("Story line did not draw the authored choices", captions, words))
-                    require(map_answer() == before, "opening Story line changed the old map's answer")
                 finally:
                     urmnm_story_close()
             except Exception:
                 problems.append(last())
-            line("native_story_line_keeps_old_map", problems)
+            line("native_story_line_draws_choices", problems)
 
             problems = []
             callbacks("start", problems)
@@ -1958,8 +1824,6 @@ ABSENT_PROBE = u'''init 1999 python:
                             if k not in after or after[k][0] is not before[k][0])
             line("entries_open_draw_and_stay", problems)
 
-            urm_map_close()
-
             def viewports(name, layer, scope):
                 """How high each viewport of a fresh copy of the screen is
                 drawn, and its adjustments' (range, page)."""
@@ -1981,49 +1845,6 @@ ABSENT_PROBE = u'''init 1999 python:
                                               (v.yadjustment.range, v.yadjustment.page)))
                             todo.append(c[0])
                 return found
-
-            # The route map, at a menu of the story.
-            problems = []
-            menus = [n for n in _urmi_all_stmts()
-                     if isinstance(n, renpy.ast.Menu) and "prop_script" in n.filename
-                     and len([i for i in n.items if i[2]]) >= 2]
-            try:
-                ctx.current = menus[0].name
-                urm_map_open("hotkey")
-                if ("urm_route_map", _urmi_layer) not in ours_shown():
-                    problems.append("the map is not on our layer: %r" % (sorted(ours_shown()),))
-                else:
-                    words = drawn("urm_route_map", _urmi_layer, {})
-                    texts = [i[0] for i in menus[0].items if i[2]]
-                    if u"Route map" not in words or not all(any(t in w for w in words) for t in texts):
-                        problems.append("the map: %r" % (words[:14],))
-                    view = urm_map_view()
-                    room = config.screen_height - urmk_px_cut(70) - (
-                        (urmk_px_cut(48) + urmk_px_cut(30) * len(view.later[:6])) if view.later else 0)
-                    tall = viewports("urm_route_map", _urmi_layer, {})
-                    if len(tall) != 1 or tall[0][0] < room - urmk_px_cut(15):
-                        problems.append("the map's part: %r, room %d" % (tall, room))
-                    # every line of the map in the line colour: a way with
-                    # nothing gained is as plain to see as any other (only
-                    # a faded box says "not as things stand")
-                    sd = renpy.display.screen.ScreenDisplayable(
-                        renpy.display.screen.get_screen_variant("urm_route_map"), "urm_route_map",
-                        _urmi_layer, scope={})
-                    sd.update()
-                    line_ink = tuple(renpy.easy.color(urm_map_ink("line")))
-                    inks = []
-                    sd.visit_all(lambda d: inks.append(tuple(d.color)) if isinstance(d, renpy.display.imagelike.Solid)
-                                 and getattr(d, "color", None) is not None else None)
-                    bars = len(view.bars)
-                    lines = len([c for c in inks if c == line_ink])
-                    if bars == 0 or lines < bars:
-                        problems.append("%d of the map's %d lines in the line colour" % (lines, bars))
-                urm_map_close()
-                if [k for k in ours_shown() if k[0] == "urm_route_map"]:
-                    problems.append("the map did not close")
-            except Exception:
-                problems.append(last())
-            line("map_opens_at_a_menu", problems)
 
             # The story: a menu, and the line before a check.
             problems = []
@@ -2136,7 +1957,7 @@ ABSENT_PROBE = u'''init 1999 python:
                     config.developer = True
                     xadj = sd.scope["_urmkvX"]
                     # the view's lines scroll on the kit's own adjustment (built as it scrolls)
-                    yadj = sd.scope.get("_urmkvY") or store.urmk_code_adj
+                    yadj = sd.cache["_urmk_code_rows"].adj
                     x, y = config.screen_width - urmk_px(400), config.screen_height // 2
                     moved = []
                     for shift in (True, False):
@@ -2172,6 +1993,109 @@ ABSENT_PROBE = u'''init 1999 python:
             except Exception:
                 problems.append(last())
             line("code_view_opens_scrolls_closes", problems)
+
+            # The code view opens on the lines it is about (the user,
+            # 2026-12-08: "sometimes it starts at the top and I have to
+            # scroll down"), drawn as a game draws it: the window's frame
+            # first, its lines in the next frame. A line given with a line
+            # break in it (a test written over two lines) takes two rows,
+            # and the mark after it stays on its own line.
+            problems = []
+            was_live = store._urmk_live
+            try:
+                given = [u"    $ cv_%d = %d" % (i, i) for i in range(200)]
+                given[40] = u"    if (cv_a and\\n            cv_b):"
+                urmk_code_show(given, u"Aim", marked=[(150, 151)])
+                at = ("urmk_code_view", _urmi_layer)
+                scope = ours_shown()[at][1]
+                kw = scope.get("_kwargs", {})
+                rows = kw.get("code", u"").split(u"\\n")
+                if kw.get("marked") != ((151, 152),) or rows[151:152] != given[150:151]:
+                    problems.append("marks %r on %r" % (kw.get("marked"), rows[151:152]))
+                store._urmk_live = lambda: True
+                sd = renpy.display.screen.ScreenDisplayable(
+                    renpy.display.screen.get_screen_variant("urmk_code_view"), "urmk_code_view",
+                    _urmi_layer, scope=dict(scope))
+                root = renpy.display.layout.Fixed()
+                root.add(sd)
+                for held in (True, False):
+                    if not held:
+                        sd.cache["_urmk_drawn"] = set(["lines"])
+                    renpy.display.screen.updated_screens.clear()
+                    sd.update()
+                    sd.visit_all(lambda d: d.per_interact())
+                    renpy.display.render.redraw(root, 0)
+                    renpy.display.render.process_redraws()
+                    renpy.display.render.render_screen(root, config.screen_width, config.screen_height)
+                cv_rows = sd.cache["_urmk_code_rows"]
+                yadj = cv_rows.adj
+                pitch = urmk_code_pitch()
+                top = yadj.value
+                if not pitch or not (top <= 151 * pitch and 152 * pitch <= top + yadj.page):
+                    problems.append("the marked row at %.0f px, the view %.0f to %.0f px (pitch %.1f, %d rows built)"
+                                    % (151 * pitch, top, top + yadj.page, pitch, cv_rows.room() - cv_rows.start))
+                if pitch and abs(yadj.range + yadj.page - len(rows) * pitch) > pitch:
+                    problems.append("the lines are %.0f px high, the view reckons %d lines of %r"
+                                    % (yadj.range + yadj.page, len(rows), pitch))
+                # Only the lines near it are built (the speed rules): the
+                # ones above come as it is scrolled up, and nothing moves.
+                start, high = cv_rows.start, yadj.range
+                if not 0 < start < 145 or cv_rows.room() - start > 2 * URMK_CODE_ROOM:
+                    problems.append("lines %d to %d built" % (start, cv_rows.room()))
+                yadj.change(max(0, yadj.value - yadj.page))
+                renpy.display.screen.updated_screens.clear()
+                sd.update()
+                sd.visit_all(lambda d: d.per_interact())
+                renpy.display.render.redraw(root, 0)
+                renpy.display.render.process_redraws()
+                renpy.display.render.render_screen(root, config.screen_width, config.screen_height)
+                if not cv_rows.start < start or abs(yadj.range - high) > 1:
+                    problems.append("scrolled up: lines from %d (were from %d), range %.0f (was %.0f)"
+                                    % (cv_rows.start, start, yadj.range, high))
+
+                # A line the view shows is always built: moved to the top at
+                # once (the scrollbar dragged), and a short scene opened near
+                # its end, where the view can go no further down.
+                def cv_draw():
+                    renpy.display.screen.updated_screens.clear()
+                    sd.update()
+                    sd.visit_all(lambda d: d.per_interact())
+                    renpy.display.render.redraw(root, 0)
+                    renpy.display.render.process_redraws()
+                    renpy.display.render.render_screen(root, config.screen_width, config.screen_height)
+
+                def cv_unbuilt(what):
+                    p = urmk_code_pitch()
+                    if yadj.value < cv_rows.start * p - p / 2.0:
+                        problems.append("%s: the view at %.0f px, its lines built from %.0f px"
+                                        % (what, yadj.value, cv_rows.start * p))
+
+                yadj.change(0)
+                cv_draw()
+                cv_draw()
+                cv_unbuilt("moved to the top")
+                urmk_code_close()
+                for count, mark in ((27, 22), (40, 38)):
+                    urmk_code_show([u"    $ cv_%d = %d" % (i, i) for i in range(count)], u"Aim",
+                                   marked=[(mark, mark + 1)])
+                    scope = ours_shown()[at][1]
+                    sd = renpy.display.screen.ScreenDisplayable(
+                        renpy.display.screen.get_screen_variant("urmk_code_view"), "urmk_code_view",
+                        _urmi_layer, scope=dict(scope))
+                    root = renpy.display.layout.Fixed()
+                    root.add(sd)
+                    cv_draw()
+                    sd.cache["_urmk_drawn"] = set(["lines"])
+                    cv_draw()
+                    cv_rows = sd.cache["_urmk_code_rows"]
+                    yadj = cv_rows.adj
+                    cv_unbuilt("%d lines, opened on line %d" % (count, mark + 1))
+                    urmk_code_close()
+            except Exception:
+                problems.append(last())
+            finally:
+                store._urmk_live = was_live
+            line("code_view_opens_on_its_lines", problems)
 
             problems = []
             real_rows = store.urmfl_rows
@@ -2235,16 +2159,16 @@ ABSENT_PROBE = u'''init 1999 python:
 '''
 ABSENT_LINES = (
     "early_ran", "no_urm", "own_layer", "original_screens_absent", "every_block_ran",
-    "native_graph_no_rollback_mutation", "native_story_line_keeps_old_map",
+    "native_graph_no_rollback_mutation", "native_story_line_draws_choices",
     "callbacks_run", "our_layer_kept", "menu_offers_map", "entries_open_draw_and_stay",
-    "map_opens_at_a_menu", "story_cards_take_chip_alert", "code_view_opens_scrolls_closes",
+    "story_cards_take_chip_alert", "code_view_opens_scrolls_closes", "code_view_opens_on_its_lines",
     "flags_details_open_the_sheet", "resume_save_opens",
 )
 SAVE_LINES = {
     "native": ("save_directory_isolated", "plain_game", "ordinary_save_written", "legacy_save_written"),
     "standalone": ("save_directory_isolated", "standalone_game", "standalone_save_written",
                    "ordinary_save_loaded", "standalone_save_loaded", "menu_and_alert_rolled_back",
-                   "legacy_scopes_loaded_and_drawn",
+                   "retired_route_map_loads_and_leaves", "legacy_scopes_loaded_and_drawn",
                    "legacy_scopes_resaved_and_reloaded"),
 }
 
@@ -2902,7 +2826,6 @@ ADDON_LINES = ("addon_is_the_joined_pieces", "addon_blocks_run_in_order",
                "no_original_urm", "our_overlay", "screens_are_the_joined_files", "our_screens_are_ours",
                "chip_on_the_button", "branch_button",
                "corner_cards_draw", "hub_builds", "hub_not_in_menus", "hub_key_free",
-               "map_screen_room",
                "var_sheet_builds", "var_sheet_ladder", "var_sheet_resets_on_show",
                "var_sheet_fits_content", "var_sheet_more_click_while_hovered",
                "flag_sheet_builds", "var_sheet_scope_plain", "var_sheet_takes_its_events",

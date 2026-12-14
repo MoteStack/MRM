@@ -65,7 +65,7 @@ GROUPS = (
     ("search", FEATURE, ("50",)),
     ("extras", FEATURE, ("55",)),
     ("codeview", FEATURE, ("56",)),
-    ("panel", FEATURE, ("70", "71", "74")),
+    ("panel", FEATURE, ("70", "71", "74", "75")),
     ("gallery", FEATURE, ("80",)),
     ("rollback", FEATURE, ("81",)),
     ("force", FEATURE, ("82",)),

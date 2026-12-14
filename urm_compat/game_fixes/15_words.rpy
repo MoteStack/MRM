@@ -137,7 +137,7 @@
         return text
 
     def _urm_colorize(code):
-        """Show source as literal text in the older cards and route map."""
+        """Show source as literal text in the older cards."""
         return (code or u"").replace(u"{", u"{{")
 
     def _urm_words(text):
@@ -258,7 +258,7 @@
     # ---- a number test as a goal (UX rule 8): what the player has, what it needs
     #
     # The one goal wording, "you have 1, needs 3", for every display that
-    # says one: the route map, the choice cards, the alert (the user's pick,
+    # says one: the choice cards, the alert (the user's pick,
     # 2026-11-22). What the player has comes from the one reader, _urm_now.
 
     _URM_GOAL_NEED = python_dict(((">=", u""), (">", u"over "), ("<=", u"at most "), ("<", u"under ")))

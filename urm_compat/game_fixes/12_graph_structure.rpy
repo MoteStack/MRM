@@ -254,8 +254,9 @@
         return False
 
     def _urmsg_test_keys(cond):
-        """The keys a test reads (every name and attribute in it), by its
-        text; remembered, the script's tests being a fixed set."""
+        """The keys a test reads (every name and attribute in it, and in
+        the test a one-line helper it calls returns: _urmsg_helper_test), by
+        its text; remembered, the script's tests being a fixed set."""
 
         text = (u"%s" % (cond,)).strip()
         try:
@@ -265,7 +266,12 @@
         keys = python_set()
         try:
             tree = _urmsg_parse(text, "eval")
-            for node in _urmsg_pyast.walk(tree):
+            nodes = python_list(_urmsg_pyast.walk(tree))
+            for node in tuple(nodes):
+                inner = _urmsg_helper_test(node) if _urmsg_kind_of(node) == "Call" else None
+                if inner is not None:
+                    nodes.extend(_urmsg_pyast.walk(inner))
+            for node in nodes:
                 if _urmsg_kind_of(node) in ("Name", "Attribute", "Subscript"):
                     path = _urmsg_path_of(node, python_dict())
                     if isinstance(path, tuple) and path:

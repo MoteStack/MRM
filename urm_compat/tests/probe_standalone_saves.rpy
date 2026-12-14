@@ -41,6 +41,17 @@ init 1998 python:
         class _URMFlagVar(python_object):
             pass
 
+        # The retired Route map (2026-12-06): open in a save, a modal screen
+        # on our layer whose scope holds its view and boxes.
+        config.layers.append("urmplus")
+        renpy.define_screen("urm_route_map", lambda **scope: None, modal="True")
+
+        class _URMMView(python_object):
+            pass
+
+        class _URMMBox(python_object):
+            pass
+
     def _ss_legacy_screens():
         native = bytes if _ss_sys.version_info[0] == 2 else str
         module = native("store.x52URM")
@@ -66,6 +77,11 @@ init 1998 python:
         overlay.scope["fixture_values"] = tuple(objects) + (_URMRMiddleClick(),)
         chip = renpy.get_screen("urmb_chip", layer=_SS_LAYER)
         chip.scope["fixture_values"] = (urm_branch_close, urm_branch_dragged, flag)
+        renpy.show_screen("urm_route_map", _layer="urmplus")
+        view = _URMMView()
+        view.boxes = [_URMMBox()]
+        view.boxes[0].title = "fixture box"
+        renpy.get_screen("urm_route_map", layer="urmplus").scope["_urmmV"] = view
         renpy.show_screen("urm_save_fixture_active")
 
     def _ss_play():
@@ -173,6 +189,30 @@ init 1998 python:
                     ("screens drawn after load", drawn))
         return overlay, chip
 
+    def _ss_check_retired_route_map():
+        """The Route map open in a save: its view and boxes load under their
+        old names, and its screen, gone from this build, is off our layer
+        before the next interaction, so nothing modal is left there."""
+        ctx = renpy.game.context()
+        shown = [e.displayable for e in ctx.scene_lists.layers.get(_urmi_layer, ())
+                 if isinstance(e.displayable, renpy.display.screen.ScreenDisplayable)
+                 and e.displayable.screen_name[0] == "urm_route_map"]
+        _ss_require(len(shown) == 1 and shown[0].modal, ("the saved Route map", shown))
+        view = shown[0].scope["_urmmV"]
+        _ss_require((type(view).__module__, type(view).__name__) == ("store", "_URMMView")
+                    and type(view.boxes[0]).__name__ == "_URMMBox"
+                    and view.boxes[0].title == "fixture box", ("the saved map view", view))
+        # Only our callback for it: the others show our live screens, which
+        # this headless engine cannot draw in the check after this one.
+        _ss_require(_urm_drop_retired_screens in config.interact_callbacks,
+                    "the retired screens are not dropped each interaction")
+        _urm_drop_retired_screens()
+        _ss_require(renpy.get_screen("urm_route_map", layer=_urmi_layer) is None,
+                    "the retired Route map is still on our layer")
+        modal = [e.displayable.screen_name for e in ctx.scene_lists.layers.get(_urmi_layer, ())
+                 if getattr(e.displayable, "modal", False)]
+        _ss_require(not modal, ("modal screens left on our layer", modal))
+
     def _ss_standalone():
         _ss_require(_urmi_layer == "urmplus" and not hasattr(store, "x52URM"),
                     "the game did not start with URM+ alone")
@@ -213,6 +253,8 @@ init 1998 python:
                 _ss_ok("menu_and_alert_rolled_back")
                 _ss_ok("standalone_save_loaded")
             elif slot == "batch-legacy":
+                _ss_check_retired_route_map()
+                _ss_ok("retired_route_map_loads_and_leaves")
                 saved_scopes = _ss_check_legacy_screens(False)
                 _ss_ok("legacy_scopes_loaded_and_drawn")
 

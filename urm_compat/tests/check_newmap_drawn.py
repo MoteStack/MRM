@@ -272,7 +272,7 @@ init 1999 python:
             store.carol_trust, store.nerve, store.carol_nerve, store.branch = 0, 0, 1, "Jill"
             _urmsg_stretches()
 
-            check("the story line is shown in the menu alongside Route map for side-by-side comparison",
+            check("the story line is shown in the menu",
                   "story_line" in _urm_offers().entries and _urm_offers().entries["story_line"].shown())
             short_cards = _nmd_cards("nmd_short_checks", 2)
             short_words = _nmd_words((), pic("short_check_diamonds"))

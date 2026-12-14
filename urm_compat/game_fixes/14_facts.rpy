@@ -136,6 +136,9 @@
                 return False
             names.add(name)
             return True
+        if kind == "Call":
+            inner = _urmsg_helper_test(node)
+            return inner is not None and _urm_check_read(inner, names)
         fields = _URM_CHECK_OPERANDS.get(kind)
         if fields is None:
             return False
@@ -185,8 +188,8 @@
     # ------------------------------------------------------------------
     # Reach: what playing on can still do to a number, and whether a value
     # it needs is still in reach. Moved from the variable window (70, 74),
-    # unchanged but for the core prefix, so the route map and the choice
-    # cards can read it too.
+    # unchanged but for the core prefix, so the choice cards can read it
+    # too.
     #
     # A write is any object with .op ("=", "+=", "-=", ...), .value (the
     # literal, None when the index could not read it), .node (the statement)

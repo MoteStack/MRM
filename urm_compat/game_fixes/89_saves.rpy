@@ -18,8 +18,8 @@
 # page's slots, as many as the game's own save screen shows (its
 # gui.file_slot_cols x gui.file_slot_rows), so every save made here shows
 # there too; a save is dragged onto a slot or a page to move it
-# (Ctrl held: copied). On either view a save's bubble can pick it up to
-# move or copy it with clicks instead. Right: the quick resume save
+# (Ctrl held: copied). The highlighted save's preview shows its recorded
+# choices and lets the player move, copy or delete it. Pages also holds the quick resume save
 # ("_reload-1"), which the engine loads as the game next starts.
 #
 # A save made here is the save the game's own Save makes: with no name
@@ -55,19 +55,228 @@
 
 init 999 python:
 
+    import bisect as _urmsv_bisect
+    import dis as _urmsv_dis
+    import math as _urmsv_math
+    import re as _urmsv_re
     import time as _urmsv_time
 
     URMSV_RESUME = "_reload-1"         # the engine's own resume save
     URMSV_RESUME_TRIED = "_reload-3"   # offered once, on an engine that reads its session
-    _URMSV_RE = r"^(\d+|auto|quick)-\d+$"
+    _URMSV_RE = r"^(?:(?:\d+|auto|quick)-)?\d+$"
+    _URMSV_PREVIEW_JOB = "saved choice preview"
+
+    # The engine names private functions by their script. Ren'Py 7.3 keeps
+    # that name builder in its parser; newer engines put it in the lexer.
+    _urmsv_munge = getattr(getattr(renpy, "lexer", None), "munge_filename", None)
+    if _urmsv_munge is None:
+        _urmsv_munge = renpy.parser.munge_filename
+    _URMSV_NATIVE_SLOT_NAME = _urmsv_munge("00action_file.rpy") + "slotname"
+
+    def _urmsv_native_slot(page, number):
+        return getattr(store, _URMSV_NATIVE_SLOT_NAME)(number, str(page))
+
+    def _urmsv_naming():
+        return getattr(renpy.config, "file_slotname_callback", None)
+
+    def _urmsv_format_literal(value):
+        if value is None:
+            return True
+        if type(value) is type(b""):
+            return len(value) <= 120 and b"%" not in value.replace(b"%s", b"")
+        return type(value) is str and len(value) <= 120 and "%" not in value.replace("%s", "")
+
+    def _urmsv_pure_legacy_naming(code):
+        """Python 2 has no instruction reader. Match only known format shapes."""
+        def page_slot(page, number):
+            return "slot_%s_%s" % (page, number)
+
+        def numbered_slot(page, number):
+            return "fixed_" + number
+
+        def separate_pages(page, number):
+            if page.isdigit():
+                return "fixed_" + number
+            return "slot_%s_%s" % (page, number)
+
+        for template in (page_slot, numbered_slot, separate_pages):
+            pattern = template.__code__
+            if (code.co_code == pattern.co_code and code.co_names == pattern.co_names
+                    and len(code.co_consts) == len(pattern.co_consts)
+                    and _urm_builtins.all((value is None) == (example is None) and _urmsv_format_literal(value)
+                                          for value, example in zip(code.co_consts, pattern.co_consts))):
+                return True
+        return False
+
+    def _urmsv_pure_naming(callback):
+        """Can native slot naming run on hypothetical addresses without side effects?"""
+        if type(callback) is not type(_urmsv_naming):
+            return False
+        code = callback.__code__
+        if (code.co_argcount != 2 or code.co_nlocals != 2 or code.co_freevars or code.co_cellvars
+                or getattr(code, "co_kwonlyargcount", 0) or code.co_flags & (4 | 8 | 32 | 128 | 512)
+                or len(code.co_code) > 256):
+            return False
+        instructions = getattr(_urmsv_dis, "get_instructions", None)
+        if instructions is None:
+            return _urmsv_pure_legacy_naming(code)
+        # Only straight-line string formatting and forward branches on the
+        # two native string arguments. No access to game globals or state.
+        for ins in instructions(callback):
+            op = ins.opname
+            if op in ("RESUME", "NOP", "NOT_TAKEN", "LOAD_FAST", "LOAD_FAST_BORROW",
+                      "LOAD_FAST_LOAD_FAST", "LOAD_FAST_BORROW_LOAD_FAST_BORROW",
+                      "BUILD_TUPLE", "BUILD_STRING", "BINARY_ADD", "BINARY_MODULO",
+                      "COMPARE_OP", "CONTAINS_OP", "RETURN_VALUE", "TO_BOOL", "FORMAT_SIMPLE"):
+                continue
+            if op in ("JUMP_FORWARD", "POP_JUMP_IF_FALSE", "POP_JUMP_IF_TRUE",
+                      "POP_JUMP_FORWARD_IF_FALSE", "POP_JUMP_FORWARD_IF_TRUE") and ins.argval > ins.offset:
+                continue
+            if op in ("LOAD_CONST", "RETURN_CONST"):
+                value = ins.argval
+                values = value if type(value) is tuple else (value,)
+                if len(values) <= 8 and _urm_builtins.all(_urmsv_format_literal(word) for word in values):
+                    continue
+            if op in ("LOAD_METHOD", "LOAD_ATTR") and ins.argval == "isdigit":
+                continue
+            if ((op in ("CALL", "PRECALL", "CALL_METHOD") and ins.arg == 0)
+                    or (op == "BINARY_OP" and ins.argrepr in ("+", "%"))
+                    or (op == "FORMAT_VALUE" and ins.arg in (0, 1))
+                    or (op == "CONVERT_VALUE" and ins.arg == 1)):
+                continue
+            return False
+        return True
+
+    class _URMSVAddresses(python_object):
+        """A save is owned by a logical address the native grid can reach."""
+
+        def __init__(self, key):
+            self.key = key
+            naming, sizes = key[:2]
+            self.pure = _urmsv_pure_naming(naming)
+            self.special = python_dict()
+            self.aliases = python_set()
+            self.pages = python_dict()
+            self.owners = python_dict()
+            # Unreasonable or unsupported capacities give no proof of
+            # ownership for custom names.
+            self.complete = max(sizes) <= 64 and not key[-1]
+            if not self.complete:
+                return
+            for page, size in zip(("auto", "quick"), sizes):
+                cycle = self.name(page, "") if self.pure and page == "quick" else None
+                for n in range(1, size + 1):
+                    # The engine's background autosave also has its own
+                    # physical prefix, independently of the page callback.
+                    if page == "auto":
+                        self.special.setdefault("auto-" + str(n), (page, n))
+                    if cycle is not None:
+                        self.special.setdefault(cycle + str(n), (page, n))
+                    if self.pure:
+                        slot = self.name(page, n)
+                        if slot:
+                            self.special.setdefault(slot, (page, n))
+
+        def name(self, page, number):
+            try:
+                slot = _urmsv_native_slot(page, number)
+            except Exception:
+                return None
+            if number == "" and slot == "":
+                return slot
+            if type(slot) is str and _urmsv_re.match(r"\A[A-Za-z0-9][A-Za-z0-9_.-]{0,119}\Z", slot):
+                return slot
+            return None
+
+        def manual(self, page):
+            page = str(page)
+            result = self.pages.get(page)
+            if result is not None:
+                return result
+            result = python_dict()
+            if self.complete and self.key[3] and self.pure:
+                names = [self.name(page, n) for n in range(1, _urmsv_page_size(page) + 1)]
+                self.aliases.update(slot for slot in names if slot in self.special)
+                result.update((slot, (page, n)) for n, slot in enumerate(names, 1)
+                              if slot and slot not in self.special and names.count(slot) == 1)
+            # Only the active page or a page explicitly picked by the player
+            # enters this cache. Keep its known addresses in Timeline.
+            self.pages[page] = result
+            for slot, position in result.items():
+                self.owners.setdefault(slot, position)
+            return result
+
+        def position(self, slot):
+            if slot in self.aliases:
+                return None, None
+            position = self.special.get(slot)
+            if position is not None:
+                return position
+            return self.owners.get(slot, (None, None))
+
+    def _urmsv_addresses():
+        naming = _urmsv_naming()
+        if naming is None:
+            return None
+        code = naming.__code__ if type(naming) is type(_urmsv_naming) else None
+        grid = _urmsv_native_grid()
+        size = grid[0] * grid[1] if grid else 0
+        sizes = (max(size, config.autosave_slots), max(size, config.quicksave_slots))
+        key = (naming, sizes, config.linear_saves_page_size, size,
+               persistent._file_folder, config.file_pages_per_folder, code,
+               getattr(renpy.config, "autosave_prefix_callback", None) is not None)
+        st = _urmsv_state()
+        if st.addresses is None or st.addresses.key[0] is not naming or st.addresses.key[1:] != key[1:]:
+            st.addresses = _URMSVAddresses(key)
+            st.rows = None
+        page = urmsv_page()
+        page = page if page.isdigit() else "1"
+        if page not in st.addresses.pages:
+            st.addresses.manual(page)
+            st.rows = None
+        return st.addresses
+
+    def urmsv_slot_name(page, number):
+        """Use a native address only when its physical ownership is known."""
+        addresses = _urmsv_addresses()
+        if addresses is None:
+            return _urmsv_native_slot(page, number)
+        page = str(page)
+        if page.isdigit():
+            return next((slot for slot, position in addresses.manual(page).items()
+                         if position[1] == number), None)
+        if page in ("auto", "quick") and addresses.pure and addresses.complete:
+            slot = addresses.name(page, number)
+            if addresses.position(slot) == (page, number):
+                return slot
+        return None
+
+    def _urmsv_slot_position(slot):
+        addresses = _urmsv_addresses()
+        if addresses is not None:
+            return addresses.position(slot)
+        if not slot:
+            return None, None
+        page, _, number = slot.rpartition("-")
+        if (page.isdigit() or page in ("auto", "quick")) and number.isdigit():
+            return page, int(number)
+        if not slot.isdigit():
+            return None, None
+        number = int(slot)
+        per_page = config.linear_saves_page_size
+        if per_page and number > 0:
+            page, offset = divmod(number - 1, per_page)
+            return str(page + 1), offset + 1
+        return None, number
 
     class _URMSVState(python_object):
         def __init__(self):
             self.mode = "load"          # "save" or "load": what a click on a save does
             self.view = "timeline"      # "timeline" or "pages"
-            self.pill = "all"           # timeline: "all", "auto", "quick" or a page number
             self.back = python_list()   # timeline: how many newer saves each Earlier hid
             self.rows = None            # the saves, read when the page opens or changes
+            self.addresses = None       # verified logical addresses for custom slot naming
+            self.by_slot = None         # physical save name to the row the views share
             self.focus = None           # the save whose bubble shows
             self.leaving = False        # the pointer left it: the bubble goes soon
             self.ask = None             # (words, about, yes words, what yes does)
@@ -83,7 +292,7 @@ init 999 python:
             self.xs = python_dict()     # timeline: the middle of each save shown, in the band
             self.shown = 0              # timeline: how many saves it shows
             self.area = None            # pages: the width the slots share
-            self.pill_from = 0          # timeline: the first page pill shown
+            self.preview = None         # transient view of the highlighted slot's metadata
 
     def _urmsv_state():
         return _urm_kept("saves", _URMSVState)
@@ -136,9 +345,8 @@ init 999 python:
 
         def __init__(self, slot):
             self.slot = slot
-            page, n = slot.rsplit("-", 1)
-            self.page, self.n = page, int(n)
-            self.kind = page if page in ("auto", "quick") else "page"
+            self.page, self.n = _urmsv_slot_position(slot)
+            self.kind = self.page if self.page in ("auto", "quick") else "page"
             json = renpy.slot_json(slot) or python_dict()
             self.name = (json.get("_save_name") or u"").strip()
             # When it was made: the engine's own record where it keeps one
@@ -149,15 +357,21 @@ init 999 python:
         """The saves on the page, oldest first, read once per change."""
 
         st = _urmsv_state()
+        addresses = _urmsv_addresses()
+        if addresses is None and st.addresses is not None:
+            st.addresses = st.rows = None
         if st.rows is None:
             found = python_list()
-            for slot in renpy.list_slots(_URMSV_RE):
+            for slot in renpy.list_slots(None if addresses is not None else _URMSV_RE):
+                if addresses is not None and addresses.position(slot)[0] is None:
+                    continue
                 try:
                     found.append(_URMSVSave(slot))
                 except Exception as error:
                     print("MRM: save %s left out (%s)" % (slot, error))
             found.sort(key=lambda r: (r.when, r.slot))
             st.rows = found
+            st.by_slot = python_dict((r.slot, r) for r in found)
         return st.rows
 
     def _urmsv_changed():
@@ -173,14 +387,13 @@ init 999 python:
         st = _urmsv_state()
         st.rows = None
         st.focus = None
+        st.preview = None
         st.gen += 1
         renpy.restart_interaction()
 
     def _urmsv_row(slot):
-        for r in _urmsv_rows():
-            if r.slot == slot:
-                return r
-        return None
+        _urmsv_rows()
+        return _urmsv_state().by_slot.get(slot)
 
     def urmsv_newest():
         rows = _urmsv_rows()
@@ -225,13 +438,9 @@ init 999 python:
             return u"Auto save"
         if r.kind == "quick":
             return u"Quick save"
+        if r.page is None:
+            return u"Save" if r.n is None else u"Save %d" % r.n
         return u"Page %s, slot %d" % (r.page, r.n)
-
-    def urmsv_place(r):
-        """Where a save sits: 'P2\u00b75', 'Auto', 'Quick'."""
-        if r.kind != "page":
-            return u"Auto" if r.kind == "auto" else u"Quick"
-        return u"P%s\u00b7%d" % (r.page, r.n)
 
     # ---- the timeline
 
@@ -241,40 +450,16 @@ init 999 python:
     URMSV_DAY = 32
     URMSV_SAVE_NOW = 244                # the Save now slot and its gap
 
-    def urmsv_pills():
-        """The timeline's filter: (words, count, key), All first."""
-        rows = _urmsv_rows()
-        out = python_list([(u"All", None, "all")])
-        for kind, words in (("quick", u"Quick"), ("auto", u"Auto")):
-            out.append((words, sum(1 for r in rows if r.kind == kind), kind))
-        used = python_dict()
-        for r in rows:
-            if r.kind == "page" and r.page.isdigit():
-                used[int(r.page)] = used.get(int(r.page), 0) + 1
-        last = max(list(used.keys()) + [0])
-        for p in range(1, max(last, 3) + 3):
-            out.append((urmsv_page_name(p), used.get(p, 0), p))
-        return out
-
-    def _urmsv_shown_rows():
-        st = _urmsv_state()
-        rows = _urmsv_rows()
-        if st.pill == "all":
-            return rows
-        if st.pill in ("auto", "quick"):
-            return [r for r in rows if r.kind == st.pill]
-        return [r for r in rows if r.kind == "page" and r.page == str(st.pill)]
-
-    def urmsv_timeline(width):
+    def urmsv_timeline(width, next_words=None):
         """What the timeline draws in `width` pixels, newest at the right:
         (items, earlier, later). Each item is (kind, x, what): 'card' and
         'dot' with their save, 'day' with its words; x in pixels."""
 
         st = _urmsv_state()
-        rows = _urmsv_shown_rows()
+        rows = _urmsv_rows()
         hidden = sum(st.back)
         end = len(rows) - hidden
-        right = width - (urmk_px(URMSV_SAVE_NOW) if st.mode == "save" and st.pill == "all" else 0)
+        right = width - (urmk_px(URMSV_SAVE_NOW) if next_words else 0)
         x = right
         items = python_list()
         st.xs = python_dict()
@@ -342,50 +527,86 @@ init 999 python:
         first = max(1, n - 3)
         return python_list(range(first, first + 7))
 
-    def urmsv_grid():
-        """(columns, rows) of a page, as the game's own save screen lays
-        it out (Ren'Py's template: 3 x 2); 3 x 3 for a game that keeps no
-        such size."""
+    def _urmsv_native_grid():
         try:
             cols, rows = int(gui.file_slot_cols), int(gui.file_slot_rows)
             if 0 < cols <= 6 and 0 < rows <= 6:
                 return cols, rows
         except Exception:
             pass
-        return 3, 3
+        return None
+
+    def urmsv_grid():
+        """Use the game's GUI grid, or MRM's own 3 x 3 grid."""
+        return _urmsv_native_grid() or (3, 3)
 
     def urmsv_per_page():
         cols, rows = urmsv_grid()
         return cols * rows
 
+    def _urmsv_page_size(page):
+        size = urmsv_per_page()
+        linear = config.linear_saves_page_size
+        return min(size, linear) if linear and str(page).isdigit() else size
+
     def urmsv_slots():
         """The shown page's slots: (n, its save or None)."""
         page = urmsv_page()
-        held = python_dict((r.n, r) for r in _urmsv_rows() if r.page == page)
-        return [(n, held.get(n)) for n in range(1, urmsv_per_page() + 1)]
+        slots = [(n, urmsv_slot_name(page, n)) for n in range(1, _urmsv_page_size(page) + 1)]
+        return [(n, _urmsv_row(slot)) for n, slot in slots if slot is not None]
 
     def _urmsv_next_slot():
         """Where Save now saves: after the last save on the shown page, or
         on the next page with room after it."""
+        target = _urmsv_slot_after(python_set(renpy.list_slots()))
+        return target[2] if target else None
+
+    def _urmsv_slot_after(held):
         page = urmsv_page()
         page = int(page) if page.isdigit() else 1
-        rows = _urmsv_rows()
+        addresses = _urmsv_addresses()
+        if addresses is not None:
+            slot = _urmsv_first_free(page)
+            if slot:
+                _page, n = addresses.manual(page)[slot]
+                return page, n, slot
+            return None
         while True:
-            used = [r.n for r in rows if r.page == str(page)]
-            after = max(used + [0]) + 1
-            if after <= urmsv_per_page():
-                return "%d-%d" % (page, after)
+            free = None
+            for n in range(_urmsv_page_size(page), 0, -1):
+                slot = urmsv_slot_name(page, n)
+                if slot in held:
+                    break
+                free = (page, n, slot)
+            if free is not None:
+                return free
             page += 1
 
     def urmsv_next_words():
-        page, n = _urmsv_next_slot().split("-")
-        return u"to %s \u00b7 slot %s" % (urmsv_page_name(page), n)
+        _urmsv_rows()
+        target = _urmsv_slot_after(_urmsv_state().by_slot)
+        if target and urmsv_can_save(target[2]):
+            return u"to %s \u00b7 slot %d" % (urmsv_page_name(target[0]), target[1])
+        return None
+
+    def urmsv_empty_words():
+        return u"No saves to show" if _urmsv_naming() is not None else u"No saves yet"
 
     def _urmsv_first_free(page):
-        held = python_set(r.n for r in _urmsv_rows() if r.page == str(page))
-        for n in range(1, urmsv_per_page() + 1):
-            if n not in held:
-                return "%s-%d" % (page, n)
+        addresses = _urmsv_addresses()
+        if addresses is not None and str(page).isdigit():
+            page = str(page)
+            if page not in addresses.pages:
+                addresses.manual(page)
+                _urmsv_state().rows = None
+            for slot, _position in sorted(addresses.manual(page).items(), key=lambda item: item[1][1]):
+                if not renpy.can_load(slot):
+                    return slot
+            return None
+        for n in range(1, _urmsv_page_size(page) + 1):
+            slot = urmsv_slot_name(page, n)
+            if slot and not renpy.can_load(slot):
+                return slot
         return None
 
     # ---- opening and closing
@@ -397,6 +618,7 @@ init 999 python:
         st.mode = "load" if (mode != "save" or urmsv_no_game()) else "save"
         st.rows = None
         st.focus = st.ask = st.naming = st.carry = st.editing = st.note = None
+        st.preview = None
         st.gear = False
         st.back = python_list()
         st.shot = urmsv_no_game()
@@ -417,6 +639,7 @@ init 999 python:
     def urmsv_close():
         st = _urmsv_state()
         st.rows = None
+        st.preview = None
         renpy.hide_screen("urmsv_page", layer="screens")
         renpy.restart_interaction()
 
@@ -438,15 +661,12 @@ init 999 python:
         """Would the game's own FileSave save into `slot` now? Not on the
         main menu, in a replay, on the Auto page, or wherever the game
         says not."""
-        page, n = slot.rsplit("-", 1)
-        try:
-            return bool(renpy.is_sensitive(FileSave(int(n), page=page, confirm=False)))
-        except Exception:
-            return False
+        page, n = _urmsv_slot_position(slot)
+        return bool(page and n and _urm_file_can_save(page, n))
 
     def urmsv_no_game():
         """Nothing can be saved now: Save mode is not offered."""
-        return not urmsv_can_save("1-1")
+        return not _urm_file_can_save("1", 1)
 
     def urmsv_set_mode(mode):
         st = _urmsv_state()
@@ -461,19 +681,15 @@ init 999 python:
         st.view = view
         st.focus = None
         st.editing = None
-        renpy.restart_interaction()
-
-    def urmsv_set_pill(key):
-        st = _urmsv_state()
-        st.pill = key
-        st.back = python_list()
-        st.focus = None
+        st.gear = False
         renpy.restart_interaction()
 
     # ---- the bubble of the save pointed at
 
     def urmsv_hover(slot):
         st = _urmsv_state()
+        if st.focus != slot:
+            st.preview = None
         if st.focus != slot or st.leaving:
             st.focus, st.leaving = slot, False
             renpy.restart_interaction()
@@ -492,7 +708,83 @@ init 999 python:
         st = _urmsv_state()
         if st.leaving:
             st.focus, st.leaving = None, False
+            st.preview = None
             renpy.restart_interaction()
+
+    class _URMSVPreview(python_object):
+        """Measure wrapped rows in slices and mount just the visible window."""
+
+        def __init__(self, slot, words, older, width):
+            self.slot, self.raw, self.older = slot, words, older
+            self.width = width
+            self.scale = urmk_look.text
+            self.words = python_list()
+            self.edges = python_list([0])
+            self.ready = not words
+            self.height = 0
+            self.visible = (0, 0)
+            self.scroll = ui.adjustment(changed=self.scrolled)
+
+        def current(self):
+            st = _urmsv_state()
+            return st.focus == self.slot and st.preview is self
+
+        def word(self, words):
+            return urmk_word(words, style="urmk_s", language="unicode", layout="greedy")
+
+        def measure(self):
+            filled = False
+            heights = python_dict()
+            for words in self.raw:
+                if not self.current():
+                    return
+                if type(words) in _urmsg_texts and 0 < len(words) <= 256:
+                    words = words.replace("{", "{{")
+                    height = heights.get(words)
+                    if height is None:
+                        height = heights[words] = int(_urmsv_math.ceil(self.word(words).size(self.width)[1])) + urmk_px(6)
+                    self.words.append((words, height))
+                    self.edges.append(self.edges[-1] + height)
+                    if not filled and self.edges[-1] >= urmk_px(208):
+                        filled = True
+                        renpy.restart_interaction()
+                yield None
+            self.ready = True
+
+        def finished(self, _result):
+            if self.current():
+                renpy.restart_interaction()
+
+        def bounds(self, value):
+            first = max(0, _urmsv_bisect.bisect_right(self.edges, value) - 1)
+            last = min(len(self.words), _urmsv_bisect.bisect_left(self.edges, value + self.height) + 1)
+            return first, last
+
+        def window(self, height):
+            self.height = height
+            first, last = self.visible = self.bounds(self.scroll.value)
+            return self.edges[first], self.edges[-1] - self.edges[last], enumerate(self.words[first:last], first)
+
+        def scrolled(self, value):
+            if self.current() and self.bounds(value) != self.visible:
+                renpy.restart_interaction()
+
+    def urmsv_preview(row, width):
+        st = _urmsv_state()
+        current = st.preview
+        if current is None or (current.slot, current.width, current.scale) != (row.slot, width, urmk_look.text):
+            metadata = (renpy.slot_json(row.slot) or {}).get("mrm_choices_v1")
+            words, older = (), False
+            if isinstance(metadata, (_urm_builtins.list, tuple)) and len(metadata) == 2:
+                captions, earlier = metadata
+                if isinstance(captions, (_urm_builtins.list, tuple)) and type(earlier) is bool:
+                    words, older = captions, earlier
+            current = st.preview = _URMSVPreview(row.slot, words, older, width)
+            _urm_work_cancel(_URMSV_PREVIEW_JOB)
+            if words:
+                job = _urm_work_slices(_URMSV_PREVIEW_JOB, current.measure, current.finished, first=True)
+                _urm_work_run(job, .0035)
+        return st.preview
 
     # ---- what a click does: each through the engine's own calls
 
@@ -538,7 +830,27 @@ init 999 python:
             _urmsv_save_named(slot, u"")
 
     def urmsv_save_now():
-        urmsv_click(_urmsv_next_slot())
+        slot = _urmsv_next_slot()
+        if slot and not renpy.can_load(slot):
+            urmsv_click(slot)
+
+    def _urmsv_fork_slot_available():
+        if _urmsv_naming() is None:
+            return True
+        page = urmsv_page()
+        return bool(_urmsv_first_free(page if page.isdigit() else "1"))
+
+    def urmsv_save_fork():
+        if not _urm_choice_can_save():
+            return
+        slot = _urmsv_next_slot()
+        if not urmsv_can_save(slot) or renpy.can_load(slot):
+            return
+        renpy.take_screenshot()
+        renpy.save(slot, getattr(store, "save_name", u"") or u"")
+        if renpy.can_load(slot):
+            _urmsv_state().rows = None
+            renpy.notify(u"Fork saved")
 
     def _urmsv_save_named(slot, name):
         """Save, asking for a name first when the setting says so."""
@@ -565,7 +877,8 @@ init 999 python:
         _urmsv_changed()
 
     def _urmsv_load(slot):
-        renpy.load(slot)
+        if _urmsv_row(slot) is not None:
+            renpy.load(slot)
 
     def urmsv_delete(slot):
         r = _urmsv_row(slot)
@@ -574,13 +887,16 @@ init 999 python:
                        u"Delete", _urmsv_unlink, slot)
 
     def _urmsv_unlink(slot):
-        renpy.unlink_save(slot)
-        _urmsv_changed()
+        if _urmsv_row(slot) is not None:
+            renpy.unlink_save(slot)
+            _urmsv_changed()
 
     # ---- moving and copying: drag on Pages, or pick up and click
 
     def urmsv_pick_up(slot, copy=False):
         st = _urmsv_state()
+        if _urmsv_row(slot) is None:
+            return
         st.carry = (slot, bool(copy))
         st.view = "pages"
         st.focus = None
@@ -611,10 +927,13 @@ init 999 python:
             st.carry = None
             renpy.restart_interaction()
             return
-        if dest.rsplit("-", 1)[0] in ("auto", "quick"):
+        page, _n = _urmsv_slot_position(dest)
+        if page in ("auto", "quick"):
             st.note = u"The Auto and Quick pages are the game's own"
             st.carry = None
             _urmsv_changed()
+            return
+        if page is None:
             return
         there = _urmsv_row(dest)
         if there is not None:
@@ -625,6 +944,9 @@ init 999 python:
             _urmsv_move(source, dest, copy)
 
     def _urmsv_move(source, dest, copy):
+        page, _n = _urmsv_slot_position(dest)
+        if page is None or page in ("auto", "quick") or _urmsv_row(source) is None:
+            return
         if copy:
             renpy.copy_save(source, dest)
         else:
@@ -697,11 +1019,7 @@ init 999 python:
             if self.field == "name_text":
                 urmsv_name_done()
             elif st.goto_text.isdigit() and int(st.goto_text) > 0:
-                if st.view == "pages":
-                    urmsv_go(int(st.goto_text))
-                else:
-                    urmsv_set_pill(int(st.goto_text))
-                st.editing = None
+                urmsv_go(int(st.goto_text))
             raise renpy.IgnoreEvent()
 
     urmsv_name_box = _URMSVInput("name_text")
@@ -806,32 +1124,6 @@ init 999 python:
             return hint, urmsv_fit(last, "urmk_m_medium", room - hint_w - urmk_px(16) - fixed)
         return urmsv_fit(hint, "urmk_s", room), None
 
-    def urmsv_pills_shown(area):
-        """The timeline's pills that fit beside Go to page and the legend:
-        All, Quick and Auto always, the pages from st.pill_from; and
-        whether more pages follow."""
-        st = _urmsv_state()
-        pills = urmsv_pills()
-        head, pages = pills[:3], pills[3:]
-        st.pill_from = max(0, min(st.pill_from, len(pages) - 1))
-        room = area - urmk_px(32) - urmk_px(300) - urmk_px(190) - urmk_px(2 * 48)
-        used = sum(urmsv_text_w(w, "urmk_s_medium") + urmk_px(32 + 8) + (urmk_px(28) if c is not None else 0)
-                   for w, c, k in head) + urmk_px(18)
-        shown = python_list(head)
-        rest = pages[st.pill_from:]
-        for w, c, k in rest:
-            need = urmsv_text_w(w, "urmk_s_medium") + urmk_px(32 + 8 + 28)
-            if used + need > room and len(shown) > 3:
-                break
-            used += need
-            shown.append((w, c, k))
-        return shown, len(shown) - 3 < len(rest)
-
-    def urmsv_pills_step(step):
-        st = _urmsv_state()
-        st.pill_from = max(0, st.pill_from + step)
-        renpy.restart_interaction()
-
     def urmsv_at1080(px):
         """Pixels on this screen, as the kit's sizes at 1080 lines."""
         return px * 1080.0 / config.screen_height
@@ -844,13 +1136,6 @@ init 999 python:
         """The field's caret: our ink, 2 pixels wide."""
         return Fixed(urmk_pill(urmk_colour("ink"), 0), xysize=(max(1, urmk_px(2)), urmk_px(28)))
 
-    def urmsv_none_words():
-        st = _urmsv_state()
-        if st.pill == "all":
-            return u"No saves yet"
-        return u"No saves in %s" % (urmsv_page_name(st.pill) if st.pill not in ("auto", "quick")
-                                    else (u"Auto" if st.pill == "auto" else u"Quick"))
-
     def urmsv_newest_card():
         """The newest save on a page (its card says Newest)."""
         for r in reversed(_urmsv_rows()):
@@ -860,14 +1145,6 @@ init 999 python:
 
     def urmsv_day_clock(when):
         return u"%s %s" % (_urmsv_day(when), urmsv_clock(when))
-
-    def urmsv_long_when(r):
-        return _urmsv_time.strftime("%a, %b %d %Y, %H:%M", _urmsv_time.localtime(r.when))
-
-    def urmsv_where(r):
-        if r.kind != "page":
-            return u"Auto save" if r.kind == "auto" else u"Quick save"
-        return u"%s \u00b7 slot %d" % (urmsv_page_name(r.page), r.n)
 
     def urmsv_resume_slot():
         return URMSV_RESUME
@@ -972,8 +1249,11 @@ init 999 python:
         else:
             r = _urmsv_row(st.focus)
             if r is not None and getattr(st, "area", None):
-                x, y, w = urmsv_tile_box(r.n, st.area)
-                mid = urmk_px(16) + x + w // 2
+                for number, row in urmsv_slots():
+                    if row is r:
+                        x, y, w = urmsv_tile_box(number, st.area)
+                        mid = urmk_px(16) + x + w // 2
+                        break
         return max(urmk_px(16), min(mid - width // 2, config.screen_width - urmk_px(16) - width))
 
     # pictures: made once per size and colour, kept with the kit's
@@ -1142,3 +1422,5 @@ init 999 python:
     _urm_entry_add("save", u"Save", u"\ue161", lambda: urmsv_open("save"),
                    shown=lambda: not urmsv_no_game(), group=1, order=20)
     _urm_entry_add("load", u"Load", u"\ue037", lambda: urmsv_open("load"), group=1, order=21)
+    _urm_choice_slot_check_add(_urmsv_fork_slot_available)
+    _urm_entry_add("save_fork", u"Save", u"\ue161", urmsv_save_fork, shown=lambda: False)

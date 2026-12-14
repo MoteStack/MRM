@@ -7,10 +7,6 @@ init 999 python:
     _URMNM_ROUTE_ENDS = ("Menu", "Return", "Call", "While", "UserStatement")
     _URMNM_ROUTE_QUIET = ("Label", "Pass", "EndTranslate", "Scene", "Show", "Hide",
                           "With", "Voice", "Camera", "ShowLayer")
-    _URMNM_ROUTE_AUDIO_HANDLERS = frozenset((
-        "execute_play_music", "execute_play_sound", "execute_queue_music",
-        "execute_queue_sound", "execute_stop_music", "execute_stop_sound",
-    ))
     _URMNM_ROUTE_SCAN = 480
     _URMNM_ROUTE_REGIONS = 16
 
@@ -33,7 +29,7 @@ init 999 python:
         # Check the actual closure-free bound function against a literal
         # return compiled by this engine. This also covers compiled-only
         # scripts and avoids a whole-script source scan at a local fork.
-        fn = _urmn_bound_function(tree)
+        fn = _urmsg_bound_function(tree)
         if fn is None:
             return False, None
         code = fn.__code__
@@ -95,40 +91,12 @@ init 999 python:
     def _urmnm_route_local(node):
         return _urmn_local_next(node) if type(node).__name__ in ("Translate", "TranslateSay") else node
 
-    def _urmnm_route_audio_operand(key, value):
-        if value is None or type(value) is bool:
-            return True
-        if not isinstance(value, _urmsg_texts):
-            return False
-        tree = _urmp_parse(value)
-        if key == "file" and isinstance(tree, (_urm_ast.List, _urm_ast.Tuple)):
-            return _urm_builtins.all(_urmsg_literal(item)[0] for item in tree.elts)
-        return _urmsg_literal(tree)[0]
-
-    def _urmnm_route_audio(node):
-        """Follow the link of a built-in audio cue with inert arguments."""
-        # Reading the pre-parsed data avoids invoking a custom statement parser.
-        parsed = node.parsed
-        if not parsed or node.code_block or node.subparses:
-            return False
-        name, operands = parsed
-        if not name or name[0] not in ("play", "queue", "stop"):
-            return False
-        entry = renpy.statements.registry.get(name)
-        if not entry or entry.get("next") is not None or entry.get("post_execute") is not None:
-            return False
-        code = getattr(entry.get("execute"), "__code__", None)
-        return (code is not None and code.co_name in _URMNM_ROUTE_AUDIO_HANDLERS
-                and _urmsg_file(code.co_filename) == "renpy/common/000statements.rpy"
-                and type(operands) is dict
-                and _urm_builtins.all(_urmnm_route_audio_operand(key, value) for key, value in operands.items()))
-
     def _urmnm_route_next(node, kind):
         if kind in _URMNM_ROUTE_QUIET or isinstance(node, renpy.ast.Say):
             return node.next
         if kind == "Python" and _urmnm_route_python(node) is not None:
             return node.next
-        if kind == "UserStatement" and _urmnm_route_audio(node):
+        if kind == "UserStatement" and _urmsg_sound_cue(node):
             return node.next
         return None
 
@@ -666,7 +634,7 @@ init 999 python:
 
         def paint_button(self, render, caption, action, width, height, st, at):
             previous = getattr(self.paint, "active", None)
-            self.paint.active = caption, action.label
+            self.paint.active = caption, _urmn_seen_render_words(caption, action.label)
             try:
                 frame = render(caption, width, height, st, at)
             finally:
@@ -799,7 +767,8 @@ init 999 python:
             if frame.alpha != 1.0:
                 candidate = None
 
-            button = next((d for d in frame.render_of if type(d) is renpy.display.behavior.Button), None)
+            owners = frame.render_of or ()
+            button = next((d for d in owners if type(d) is renpy.display.behavior.Button), None)
             if button is not None:
                 candidate = None
                 action, caption = button.action, vars(button).get("child")
@@ -810,7 +779,7 @@ init 999 python:
                         and left <= x < x + size[0] <= right and top <= y < y + size[1] <= bottom
                         and not frame.forward and not frame.reverse and type(action) is renpy.ui.ChoiceReturn
                         and available.get(action.value) is action and type(caption) is _urmnm_stock_engine.text.text.Text
-                        and _urmnm_stock_plain_caption(caption, action.label)):
+                        and _urmnm_stock_plain_caption(caption, _urmn_seen_render_words(caption, action.label))):
                     if not action.sensitive and size == (frame.width, frame.height):
                         candidate = caption, action.value, "disabled", (x, y, x2, y2)
                     elif (action.sensitive and focused.get(button) == (x, y) + size
@@ -830,7 +799,7 @@ init 999 python:
                 sx *= ax
                 sy *= by
                 interactive = False
-            if candidate and _urm_builtins.any(d is candidate[0] for d in frame.render_of):
+            if candidate and _urm_builtins.any(d is candidate[0] for d in owners):
                 if (_URMNM_CAPTION_INK.matches(frame, candidate[1])
                         and _urmnm_stock_caption_clear(frame, x, y, sx, sy, clip, candidate[3], covers, types)):
                     found[candidate[1]] = candidate[2]
@@ -846,8 +815,8 @@ init 999 python:
                 todo.append((child, x + sx * dx, y + sy * dy, clip, inside, interactive and focus, sx, sy, candidate))
         return found
 
-    def _urmnm_route_stock_options(menu, selected=None):
-        """Read the actual native entries of the unfiltered choice presenter."""
+    def _urmnm_route_stock_entries(menu, selected=None):
+        """Read the native actions from the unfiltered choice presenter."""
         if (type(menu) is not renpy.ast.Menu or menu.set or menu.arguments
                 or renpy.exports.menu is not _URMN_NATIVE_MENU
                 or renpy.display_menu is not _URMN_NATIVE_DISPLAY_MENU
@@ -878,6 +847,14 @@ init 999 python:
         if not available or (selected is not None and (
                 not selected.sensitive or available.get(selected.value) is not selected)):
             return ()
+        return live, available
+
+    def _urmnm_route_stock_options(menu, selected=None):
+        entries = _urmnm_route_stock_entries(menu, selected)
+        return _urmnm_route_stock_witness(menu, entries) if entries else ()
+
+    def _urmnm_route_stock_witness(menu, entries):
+        live, available = entries
         painted = _urmnm_stock_painted(live, available)
         return tuple((at, "hidden" if at not in available else painted.get(at, "unknown"))
                      for at, (caption, _cond, block) in enumerate(menu.items) if caption and block)
@@ -926,7 +903,7 @@ init 999 python:
                     rows.append(tuple(rule))
                     rows.extend(nested)
                 _urmn_forget_snapshot(snapshot)
-            elif kind == "UserStatement" and _urmnm_route_audio(node):
+            elif kind == "UserStatement" and _urmsg_sound_cue(node):
                 continue
             elif kind in _URMNM_ROUTE_ENDS or kind == "Jump":
                 break
@@ -1318,6 +1295,7 @@ init 999 python:
     import renpy as _urmnm_stock_engine
 
     _URMNMStockArm = _urmnm_namedtuple("URMNMStockArm", "index changes target caller advances options")
+    _URMNMStockWalk = _urmnm_namedtuple("URMNMStockWalk", "status node caller advances facts changes")
     _URMNM_STOCK_TAG = _urmnm_stock_re.compile(r"\{\{|\{([^{}]*)\}|[{}]")
     _URMNM_STOCK_FIELD = _urmnm_stock_re.compile(r"\[\[|\[([a-zA-Z_]\w*)\]|\[")
     _URMNM_STOCK_TYPES = _URMN_NUMBERS + (bool, type(None))
@@ -1329,7 +1307,7 @@ init 999 python:
                 return False
         return True
 
-    def _urmnm_stock_says(node, facts):
+    def _urmnm_stock_says(node, facts, reads=None):
         engine = _urmnm_stock_engine
         name = node.who or "narrator"
         if name in facts:
@@ -1373,7 +1351,7 @@ init 999 python:
             field = match.group(1)
             if not field:
                 return None
-            value = _urmn_read(field, facts)
+            value = _urmn_read(field, facts, reads)
             if type(value) not in _urmsg_texts or "[" in value or "{" in value:
                 return None
         count = 1
@@ -1483,7 +1461,7 @@ init 999 python:
             options.append((index, status))
         return tuple(options) if _urm_builtins.any(status == "offered" for index, status in options) else ()
 
-    def _urmnm_stock_writes(node, facts, changes):
+    def _urmnm_stock_writes(node, facts, changes, reads=None):
         if node.hide or node.store != "store":
             return False
         tree = _urmsg_tree(getattr(node.code, "source", u""))
@@ -1496,10 +1474,12 @@ init 999 python:
             left = statement.target if delta else statement.targets[0]
             if not isinstance(left, _urm_ast.Name) or left.id.startswith("_"):
                 return False
+            if reads is not None and left.id in reads.frozen:
+                return False
             known, value = _urmsg_literal(statement.value)
             if not known or type(value) not in _URMNM_STOCK_TYPES:
                 return False
-            before = _urmn_read(left.id, facts)
+            before = _urmn_read(left.id, facts, reads)
             if delta:
                 if (type(value) not in _URMN_NUMBERS or type(before) not in _URMN_NUMBERS
                         or not isinstance(statement.op, (_urm_ast.Add, _urm_ast.Sub))):
@@ -1511,61 +1491,254 @@ init 999 python:
                                 before if type(before) in _URMNM_STOCK_TYPES else None, value))
         return True
 
-    def _urmnm_stock_arm(menu, index, caller, deadline):
-        node = menu.items[index][2][0]
+    def _urmnm_stock_guard(guard, facts, reads):
+        if guard is None or _urmsg_is_else(guard):
+            return True
+        # A sliced read has to recheck every dependency. Opaque helpers
+        # can change binding in the store before the answer is displayed.
+        if reads is not None and (len(guard) > 384 or _urm_calls(guard) is not False):
+            return None
+        tree = _urmp_parse(guard)
+        if reads is None:
+            return _urmn_test(tree, facts)
+        value = _urm_test_value(tree, facts, reads)
+        return None if value is _URM_TEST_UNKNOWN else bool(value)
+
+    def _urmnm_stock_walk_steps(node, caller, budget, deadline=None, target=None, reads=None, frames=()):
+        """Walk native statements without running them; yield between small batches."""
         facts, seen, changes = python_dict(), python_set(), python_list()
+        if reads is not None:
+            facts.update((name, _URM_TEST_UNKNOWN) for name in reads.frozen)
         advances = 0
-        for visit in range(480):
-            if visit % 4 == 0 and _urmnm_canvas_clock() >= deadline:
-                break
+        status = "unknown"
+        while budget[0] > 0:
+            if budget[0] % 4 == 0:
+                if deadline is not None and _urmnm_canvas_clock() >= deadline:
+                    break
+                yield None
+            budget[0] -= 1
             node = _urmnm_route_local(node)
             if node is None or (node, caller) in seen:
                 break
             seen.add((node, caller))
             kind = type(node).__name__
             if kind == "Menu":
-                options = _urmnm_stock_options(node, facts)
-                if options:
-                    return _URMNMStockArm(index, tuple(changes), node.name, caller, advances, options)
+                status = "menu"
                 break
             if isinstance(node, renpy.ast.Say):
-                count = _urmnm_stock_says(node, facts)
+                if reads is not None and (type(node.what) not in _urmsg_texts or len(node.what) > 1000):
+                    break
+                count = _urmnm_stock_says(node, facts, reads)
                 if count is None:
+                    break
+                if target is node and count:
+                    status = "reached"
                     break
                 advances += count
             elif kind == "Python":
-                if not _urmnm_stock_writes(node, facts, changes):
+                if reads is not None:
+                    source = getattr(node.code, "source", None)
+                    if type(source) not in _urmsg_texts or len(source) > 512:
+                        break
+                if not _urmnm_stock_writes(node, facts, changes, reads):
                     break
             elif kind == "If":
                 following = node.next
-                for guard, target in _urmnm_route_if(node):
-                    ok = True if _urmsg_is_else(guard) or guard is None else _urmn_test(_urmp_parse(guard), facts)
+                for guard, branch in _urmnm_route_if(node):
+                    ok = _urmnm_stock_guard(guard, facts, reads)
                     if ok is None:
                         following = None
                         break
                     if ok:
-                        following = target
+                        following = branch
                         break
                 node = following
                 continue
             elif kind in ("Scene", "Show", "Hide"):
-                if not _urmnm_stock_picture(node, kind, facts):
+                if reads is not None or not _urmnm_stock_picture(node, kind, facts):
                     break
             elif kind == "With":
-                if not _urmnm_stock_with(node, facts):
+                if reads is not None or not _urmnm_stock_with(node, facts):
                     break
             elif kind in ("Call", "Return", "Jump"):
                 if config.label_callback or getattr(renpy.config, "label_callbacks", ()):
                     break
                 if kind == "Jump" and node.expression:
                     break
+                if kind == "Return" and node.expression is None and not caller[1]:
+                    status = "ended"
+                    break
+                if reads is not None and kind == "Return":
+                    if node.expression is not None or not frames or not frames[-1]:
+                        break
+                    frames = frames[:-1]
+                    if "_return" not in reads.frozen:
+                        facts["_return"] = None
                 node, caller = _urmnm_route_step(node, caller, kind)
+                if reads is not None and kind in ("Call", "Return"):
+                    if kind == "Call" and node is not None:
+                        frames += (True,)
+                    # Both transitions replace call arguments. Only the
+                    # return value of a bare Return is known here.
+                    facts["_args"] = facts["_kwargs"] = _URM_TEST_UNKNOWN
                 continue
             elif (kind not in ("Label", "Pass", "EndTranslate") or getattr(node, "parameters", None)
                     or kind == "Label" and (config.label_callback or getattr(renpy.config, "label_callbacks", ()))):
                 break
             node = node.next
-        return _URMNMStockArm(index, tuple(changes), None, None, None, ())
+        yield _URMSGDone(_URMNMStockWalk(status, node, caller, advances, facts, tuple(changes)))
+
+    def _urmnm_stock_arm(menu, index, caller, deadline):
+        node = menu.items[index][2][0]
+        walk = _urmsg_drain(_urmnm_stock_walk_steps(node, caller, [480], deadline))
+        options = _urmnm_stock_options(walk.node, walk.facts) if walk.status == "menu" else ()
+        if options:
+            return _URMNMStockArm(index, walk.changes, walk.node.name, walk.caller, walk.advances, options)
+        return _URMNMStockArm(index, walk.changes, None, None, None, ())
+
+    _URMNMReachOrigin = _urmnm_namedtuple("URMNMReachOrigin",
+                                         "context node caller stamp language owner frames frozen")
+    _URMNMReachAnswer = _urmnm_namedtuple("URMNMReachAnswer", "status choice origin reads witness")
+    _URMNMReachWitness = _urmnm_namedtuple("URMNMReachWitness", "origin screen actions offered")
+
+    class _URMNMReachReads(python_dict):
+        """Remember the first primitive read, including a conflict between slices."""
+        changed = False
+        frozen = ()
+
+        def __setitem__(self, name, value):
+            previous = self.get(name, value)
+            if type(previous) is not type(value) or previous != value:
+                self.changed = True
+            python_dict.__setitem__(self, name, value)
+
+        def holds(self):
+            if self.changed or len(self) >= 200:
+                return False
+            live = vars(store)
+            return _urm_builtins.all(type(live.get(name)) is type(value) and name in live
+                                     and live[name] == value for name, value in self.items())
+
+    def _urmnm_reach_origin():
+        """Bind a Search answer to a specific ordinary interaction."""
+        context = renpy.game.context()
+        if (not context.rollback or len(renpy.game.contexts) != 1 or store._in_replay
+                or renpy.in_fixed_rollback()):
+            return None
+        node = _urmnm_route_node(context.current)
+        if type(node) is not renpy.ast.Menu and not isinstance(node, renpy.ast.Say):
+            return None
+        caller = _urmnm_route_caller(context)
+        dynamic = context.dynamic_stack
+        if len(dynamic) != len(caller[1]) + 2 or len(caller[0]) != len(caller[1]):
+            return None
+        # A bare Return sets _return to None, then restores the last
+        # dynamic frame. Only the implicit argument slots are safe to skip.
+        frames = tuple(len(frame) <= 2 and _urm_builtins.all(name in ("_args", "_kwargs") for name in frame)
+                       for frame in dynamic[2:])
+        frozen = tuple(name for name, value in _urm_frozen())
+        # Holding a nested path can run the game's attribute or item access.
+        if _urm_builtins.any("." in name or "[" in name for name in frozen):
+            return None
+        return _URMNMReachOrigin(context, node, caller, _urm_store_stamp(),
+                                renpy.game.preferences.language, _urmnm_route_owner(), frames, frozen)
+
+    def _urmnm_reach_witness(origin):
+        if origin is None or type(origin.node) is not renpy.ast.Menu:
+            return None
+        entries = _urmnm_route_stock_entries(origin.node)
+        if not entries:
+            return None
+        screen, actions = entries
+        offered = _urmnm_route_stock_witness(origin.node, entries)
+        return _URMNMReachWitness(origin, screen, tuple((at, action, action.sensitive)
+                                                       for at, action in actions.items()), offered)
+
+    def _urmnm_reach_observe(opening):
+        # Find covers the native buttons. Capture what the player could
+        # see before opening it, without keeping a Render or a screenshot.
+        if opening:
+            state = _urm_kept("search route witness", python_dict)
+            state["witness"] = _urmnm_reach_witness(_urmnm_reach_origin())
+        else:
+            _urm_forget("search route witness")
+
+    def _urmnm_reach_witness_holds(witness, origin):
+        if witness.origin != origin:
+            return False
+        entries = _urmnm_route_stock_entries(origin.node)
+        return bool(entries and entries[0] is witness.screen and len(entries[1]) == len(witness.actions)
+                    and _urm_builtins.all(entries[1].get(at) is action and action.sensitive is sensitive
+                                          for at, action, sensitive in witness.actions))
+
+    def _urmnm_reach_search_steps(origin, original, played):
+        witness = _urm_kept("search route witness", python_dict).get("witness")
+        return _urmnm_reach_steps(origin, original, played, witness)
+
+    def _urmnm_reach_steps(origin, original, played, witness=None):
+        """One straight passage, or one actual painted fork and its local arms."""
+        reads = _URMNMReachReads()
+        unknown = _URMNMReachAnswer("unknown", None, origin, reads, None)
+        if (origin is None or origin != _urmnm_reach_origin()
+                or not isinstance(original, renpy.ast.Say) or not isinstance(played, renpy.ast.Say)
+                or (played is not original and _urmsg_default_twin(played) is not original)):
+            yield _URMWorkDone(unknown)
+            return
+        current, caller = origin.node, origin.caller
+        reads.frozen = origin.frozen
+        budget = [96]
+        if type(current) is renpy.ast.Menu:
+            if witness is None or not _urmnm_reach_witness_holds(witness, origin):
+                yield _URMWorkDone(unknown)
+                return
+            offered = witness.offered
+            arms = tuple((index, current.items[index][2][0])
+                         for index, status in offered if status == "offered")
+            closed = bool(arms) and not _urm_builtins.any(status == "unknown" for index, status in offered)
+        else:
+            arms, closed, witness = ((None, current),), True, None
+        status, choice = "unknown", None
+        for index, start in arms:
+            for step in _urmnm_stock_walk_steps(start, caller, budget, target=played, reads=reads, frames=origin.frames):
+                if isinstance(step, _URMSGDone):
+                    outcome = step.result.status
+                else:
+                    yield None
+                    if origin != _urmnm_reach_origin():
+                        yield _URMWorkDone(unknown)
+                        return
+            if outcome == "reached":
+                status = "reachable"
+                if index is not None:
+                    choice = (index, current.items[index][0])
+                break
+            closed = closed and outcome == "ended"
+        else:
+            if closed:
+                status = "blocked"
+        answer = _URMNMReachAnswer(status, choice, origin, reads, witness)
+        if not _urmnm_reach_holds(answer):
+            yield _URMWorkDone(unknown)
+        else:
+            yield _URMWorkDone(answer)
+
+    def _urmnm_reach_holds(answer):
+        return (answer.origin == _urmnm_reach_origin() and answer.reads.holds()
+                and (answer.witness is None or _urmnm_reach_witness_holds(answer.witness, answer.origin)))
+
+    def _urmnm_reach_showable(answer):
+        return answer.choice is not None and urmnm_story_ready()
+
+    def _urmnm_reach_show(answer):
+        if not _urmnm_reach_showable(answer) or not _urmnm_reach_holds(answer):
+            return
+        urmnm_story_open(answer.witness.offered)
+        view = _urmnm_canvas_active()
+        if view is not None and view.stock is not None:
+            view.show_section(view.stock)
+
+    _urm_dialogue_route_add(_urmnm_reach_observe, _urmnm_reach_origin, _urmnm_reach_search_steps, _urmnm_reach_holds,
+                           _urmnm_reach_showable, _urmnm_reach_show)
 
     def _urmnm_stock_forecast(menu, caller, offered, selected=None):
         # Divide the click budget between the remaining alternatives, so an

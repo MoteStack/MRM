@@ -67,6 +67,7 @@ init 999 python:
         ("drag-grip", "#000"),
         ("transparent", "#0000"),
         ("notice-link-hover", "#095b8b"),
+        ("sheet-tag", "#07576e"),
         ("notice-restore-ink", "#19364a"),
         ("notice-restore-fill", "#eef2f5"),
         ("notice-row-hover", "#c7e8d6"),
@@ -293,12 +294,6 @@ init 999 python:
     URMK_RENAMER_TEXT = {"preview": 25, "list": 23, "record": 21,
                          "example": 23, "field-label": 20, "field-entry": 23}
 
-    # Route map text sizes feed the same text measurement and rendering.
-    URMK_ROUTE_TEXT = {
-        "location": 14, "note": 15, "body": 16, "marker": 17, "small-icon": 18,
-        "card-title": 19, "summary": 20, "empty": 24, "legend-marker": 26,
-        "heading": 28, "heading-icon": 32,
-    }
     # Compact Story line text roles give (1080-line size, minimum pixels).
     URMK_COMPACT_STORY_TEXT = {
         "quiet": (14, 12), "note": (15, 12), "body": (16, 13),
@@ -311,6 +306,7 @@ init 999 python:
     # Keep these together when changing the face. Insets are left, right,
     # top and bottom; the advance and line height describe its glyph box.
     URMK_PIN_FONT = "DejaVuSans-Bold.ttf"
+    URMK_PIN_TRIED_INK = "#086048"
     URMK_PIN_DIGIT_ADVANCE = 0.70
     URMK_PIN_LINE_HEIGHT = 1.165
     URMK_PIN_DIGIT_INSETS = {
@@ -321,10 +317,9 @@ init 999 python:
         "8": (0.0900, 0.0350, 0.190, 0.220), "9": (0.0800, 0.0375, 0.190, 0.220)}
 
 
-    # Compact Story line and route map before the canvas.
+    # Compact Story line before the canvas.
     URMK_LEGACY_STORY_SHAPE = {"summary": 14, "overview": 8, "scrollbar": 3, "callout": 10,
                                "row": 8, "rail": 5, "section": 10, "card": 10, "card-stroke": 2}
-    URMK_ROUTE_MAP_RADII = {"scrollbar": 3, "card": 14, "overview": 10, "summary": 14}
     URMK_LEGACY_CHIP_RADIUS = 8
     URMK_OLD_TEXT_SIZE = {"body": 24, "description": 20, "dialog-icon": 28,
                           "close": 24, "flag-value": 19, "flag-detail": 16}
@@ -1312,5 +1307,5 @@ init 999 python:
             return None
 
         def top(self):
-            _urm_kept("rows", python_dict)[self.name] = self.first
             self.adj.change(0)
+            _urm_kept("rows", python_dict)[self.name] = self.first

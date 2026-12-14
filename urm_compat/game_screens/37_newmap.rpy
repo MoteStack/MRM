@@ -16,8 +16,101 @@ screen urmnm_story():
         add urmnm_canvas_view()
         for _urmnmRouteKey index _urmnmRouteKey in URMK_SCROLL_KEYS:
             key _urmnmRouteKey action NullAction()
+        if urmnm_visit_strip_view() is not None:
+            use urmnm_visit_strip(urmnm_visit_strip_view())
     else:
         use urmnm_story_legacy(_urmnmOpen)
+
+screen urmnm_visit_strip(taken):
+    python:
+        _takenScale = taken.view.scale
+        _takenEdge = max(2, int(round(12 * _takenScale)))
+        _takenGap = max(2, int(round(8 * _takenScale)))
+        _takenW = config.screen_width - 2 * _takenEdge
+        _takenY = config.screen_height - int(round(taken.view.foot() * _takenScale))
+        _takenH = max(1, int(round(_URMNM_VISIT_STRIP_HEIGHT * _takenScale)))
+        _takenCardH = _takenH - _takenGap
+        _takenCardW = taken.pitch - max(2, int(round(3 * _takenScale)))
+        _takenFindW = max(1, int(round((158 if taken.finding else 88) * _takenScale)))
+        _takenInputH = max(1, int(round(29 * _takenScale)))
+        _takenLeft = _takenFindW + _takenGap
+        _takenRoom = _takenW - _takenLeft
+        taken.prepare(_takenRoom)
+        _takenInputSize = max(9, int(round(URMK_STORY_TEXT["body"][2] * _takenScale * urmk_look.text / 1.25)))
+        _takenMarked = taken.marked()
+    fixed:
+        xpos _takenEdge
+        ypos _takenY
+        xysize (_takenW, _takenH)
+        add _URMNMVisitGround(_takenW, _takenH, _takenScale, taken)
+        if taken.finding:
+            fixed:
+                ypos _takenGap
+                xysize (_takenFindW, _takenInputH)
+                add _URMNMVisitGround(_takenFindW, _takenInputH, _takenScale)
+                if not taken.query:
+                    add _urmnm_taken_text(u"Find visit\u2026", "note", _takenScale, _takenFindW - 2 * _takenGap) xpos _takenGap yalign 0.5
+                input:
+                    id "taken-query"
+                    value taken
+                    style "urmk_s"
+                    font URMK_FONTS["regular"]
+                    size _takenInputSize
+                    color URMK_STORY_TEXT["body"][0]
+                    pixel_width (_takenFindW - 2 * _takenGap)
+                    length 128
+                    xpos _takenGap
+                    yalign 0.5
+            if taken.no_match:
+                add _urmnm_taken_text(u"No matching visit", "note", _takenScale, _takenFindW - 2 * _takenGap) xpos _takenGap ypos (_takenGap + _takenInputH + 1)
+        else:
+            button:
+                id "taken-find"
+                style "urmk_button"
+                ypos _takenGap
+                xysize (_takenFindW, _takenInputH)
+                background _URMNMVisitGround(_takenFindW, _takenInputH, _takenScale)
+                hover_background Solid(urmk_colour("story-overview-fill"))
+                action Function(taken.toggle_find)
+                add _urmnm_taken_text(u"Find visit\u2026", "body", _takenScale, _takenFindW - 2 * _takenGap) align (0.5, 0.5)
+        if taken.rows:
+            viewport:
+                id "taken-visits"
+                xpos _takenLeft
+                ypos _takenGap
+                xysize (_takenRoom, _takenCardH)
+                xadjustment taken.adj
+                mousewheel "horizontal"
+                draggable True
+                hbox:
+                    if taken.first:
+                        null width (taken.first * taken.pitch)
+                    $ _takenVisible = taken.visible()
+                    for row index row.serial in _takenVisible:
+                        fixed:
+                            xysize (taken.pitch, _takenCardH)
+                            button:
+                                id ("taken-row", row.serial)
+                                style "urmk_button"
+                                xysize (_takenCardW, _takenCardH)
+                                background Solid(urmk_colour("story-card-fill"))
+                                hover_background Solid(urmk_colour("story-back-fill"))
+                                action Function(taken.inspect, row.serial)
+                                fixed:
+                                    add Solid(URMK_STORY_TRACKS["taken"][0], xysize=(max(2, int(round(3 * _takenScale))), _takenCardH))
+                                    if row.serial == _takenMarked:
+                                        add Solid(URMK_STORY_MARKS["focus"][0][0], xysize=(_takenCardW, 2))
+                                    vbox:
+                                        xpos _takenGap
+                                        yalign 0.5
+                                        add _urmnm_taken_text(row.words, "body", _takenScale, _takenCardW - 2 * _takenGap)
+                                        add _urmnm_taken_text(row.note, "note", _takenScale, _takenCardW - 2 * _takenGap)
+                    null width (max(0, len(taken.rows) - taken.first - len(_takenVisible)) * taken.pitch)
+        else:
+            $ _takenEmpty = u"Reading visits\u2026" if taken.busy() else u"No recorded visits"
+            add _urmnm_taken_text(_takenEmpty, "note", _takenScale, _takenRoom) xpos _takenLeft ypos (_takenGap * 2)
+        if taken.busy():
+            add urmk_worker_pump(taken.busy)
 
 screen urmnm_story_legacy(_urmnmOpen):
 

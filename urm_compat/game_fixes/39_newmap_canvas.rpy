@@ -375,7 +375,7 @@ init 999 python:
             arms.append(arm)
         return fork._replace(arms=tuple(arms))
 
-    def _urmnm_canvas_section_steps(section, width, scale):
+    def _urmnm_canvas_section_steps(section, width, scale, visit=None):
         layout = _URMNMCanvasLayout(width, scale)
         native = section.menu
         proofs = python_dict((arm.index, arm) for arm in section.branches)
@@ -383,7 +383,8 @@ init 999 python:
         labels = python_dict()
         card_w = 265
         for index, status in section.offered:
-            title = _urmnm_route_caption(native.items[index][0])
+            title = (visit.captions[index] if visit is not None
+                     else _urmnm_route_caption(native.items[index][0]))
             labels[index] = title
             card_w = max(card_w, layout.span(title, "title") + 26)
             yield None
@@ -408,7 +409,8 @@ init 999 python:
                     atoms += (("current", u"%s" % old, None), ("note", u"to", None))
                 rows.append(atoms + (("set", value, None),))
             destination = _urmnm_route_node(proof.target) if proof is not None and proof.target is not None else None
-            route = (u"Taken" if selected else u"Ahead" if available else u"Unavailable" if status == "disabled"
+            route = (u"Taken" if selected else (u"Offered then" if visit is not None else u"Ahead") if available
+                     else u"Unavailable" if status == "disabled"
                      else u"Hidden" if status == "hidden" else u"Availability unknown")
             card_height = 66 + len(rows) * 24 + (24 if available else 0)
             w = max([card_w] + [layout.row_width(row) + 24 for row in rows])
@@ -424,13 +426,15 @@ init 999 python:
                 baseline += 24
             child_h = 0
             if destination is not None:
-                layout.label(u"Next choice", card_x + 12, baseline, "target", action=("focus", (child_x, y)))
+                next_title = u"Next recorded choice" if visit is not None else u"Next choice"
+                layout.label(next_title, card_x + 12, baseline, "target", action=("focus", (child_x, y)))
                 layout.anchors[("stock-child", index)] = (child_x, y)
                 layout.rail(((card_x + w, y), (child_x, y)), track)
                 layout.label(_urmnm_canvas_advances(proof.advances), card_x + w + 6, y - 15, "lines")
                 words = python_list()
                 for at, offered in proof.options:
-                    caption = _urmnm_route_caption(destination.items[at][0])
+                    caption = (visit.next_captions[at] if visit is not None
+                               else _urmnm_route_caption(destination.items[at][0]))
                     if offered != "offered":
                         status_word = u"unavailable" if offered == "disabled" else u"hidden" if offered == "hidden" else u"availability unknown"
                         caption += u" (%s)" % status_word
@@ -439,11 +443,16 @@ init 999 python:
                 child_w = max([215] + [layout.span(caption, "body") + 26 for caption, _ in words])
                 child_h = 43 + 23 * len(words)
                 layout.card(child_x, y - 20, child_w, child_h)
-                layout.label(u"Next choice" if selected else u"Eligible answers", child_x + 12, y + 5, "title")
+                layout.label(next_title if selected else u"Eligible answers", child_x + 12, y + 5, "title")
                 for at, (caption, offered) in enumerate(words):
                     layout.label(caption, child_x + 12, y + 32 + 23 * at, "body" if offered == "offered" else "note")
-                if selected:
+                if selected and visit is None:
                     layout.here = (child_x, y)
+            elif selected and visit is not None and visit.jump is not None:
+                end = card_x + w + 100
+                layout.rail(((card_x + w, y), (end, y)), "taken")
+                layout.dot(end, y, "entry")
+                layout.label(u"Route continued", card_x + 12, baseline, "note")
             elif available:
                 layout.label(u"Continuation unknown", card_x + 12, baseline, "note")
                 end = card_x + w + 54
@@ -689,6 +698,7 @@ init 999 python:
             self.pointed = None
             self.hits = ()
             self.stock = self.previous = None
+            self.taken = None
             self.inspecting = False
             self.live_layout = None
             self.home_pose = None
@@ -714,20 +724,20 @@ init 999 python:
             x, y, zoom = self.pose
             self.move(x + dx, y, zoom)
 
-        def show_section(self, section, child=None):
+        def show_section(self, section, child=None, visit=None):
             if section is None:
                 return
             if not self.inspecting:
                 here = self.live_layout.here
                 x, y = self.world(here) if here is not None else (-1, -1)
                 self.home_pose = (self.pose if 0 <= x < self.view_w*self.scale
-                                  and 0 <= y < (self.view_h-_URMNM_WORLD_TOP-_URMNM_WORLD_FOOT)*self.scale
+                                  and 0 <= y < (self.view_h-_URMNM_WORLD_TOP-self.foot())*self.scale
                                   else (self.live_layout.origin[0], 0, 1))
             self.saved = self.target = self.target_key = None
             self.inspecting = True
             self.press = self.pointed = None
             self.hits = ()
-            steps = _urmnm_canvas_section_steps(section, self.view_w, self.scale)
+            steps = _urmnm_canvas_section_steps(section, self.view_w, self.scale, visit)
             stamp = self.stamp
             def paint():
                 for result in steps:
@@ -745,6 +755,8 @@ init 999 python:
             _urm_work_slices("story choice inspection", paint, None, True)
 
         def return_here(self):
+            was_open = self.taken is not None
+            self.close_taken()
             _urm_work_cancel("story choice inspection")
             self.inspecting = False
             self.map = self.live_layout
@@ -752,10 +764,32 @@ init 999 python:
             self.hits = ()
             pose, self.home_pose = self.home_pose, None
             self.move(*(pose or (self.map.origin[0], self.map.origin[1], 1)))
+            if was_open:
+                renpy.restart_interaction()
+
+        def toggle_taken(self):
+            if self.taken is None:
+                self.press = self.pointed = None
+                self.taken = _URMNMVisitStrip(self)
+                self.taken.read()
+            else:
+                self.close_taken()
+            self.move(*self.pose)
+            renpy.restart_interaction()
+
+        def close_taken(self):
+            if self.taken is not None:
+                self.taken = None
+                _urm_work_cancel(_URMNM_TAKEN_SCAN)
+                _urm_work_cancel(_URMNM_TAKEN_INSPECT)
 
         def limits(self, zoom):
+            shown = self.view_h - self.foot() + _URMNM_WORLD_FOOT
             return (max(0, self.map.width - self.view_w / zoom),
-                    max(0, self.map.height - self.view_h / zoom))
+                    max(0, self.map.height - shown / zoom))
+
+        def foot(self):
+            return _URMNM_WORLD_FOOT + (_URMNM_VISIT_STRIP_HEIGHT if self.taken is not None else 0)
 
         def move(self, x, y, zoom):
             xmax, ymax = self.limits(zoom)
@@ -798,7 +832,7 @@ init 999 python:
             x2, y2 = self.world(b)
             return (max(x, x2) >= -pad and min(x, x2) <= self.view_w * self.scale + pad
                     and max(y, y2) >= -pad and min(y, y2) <=
-                    (self.view_h - _URMNM_WORLD_TOP - _URMNM_WORLD_FOOT) * self.scale + pad)
+                    (self.view_h - _URMNM_WORLD_TOP - self.foot()) * self.scale + pad)
 
         def edge(self, surface, a, b, kind, scale, origin, bounds):
             left, top = origin
@@ -950,7 +984,7 @@ init 999 python:
             for _index, (p, q), ink in self.map.overview_edges:
                 canvas.line(ink, p, q, URMK_STORY_STROKES["overview"])
             box = ((left + 6 + x*vx)*scale, (top + 3 + y*vy)*scale,
-                   self.view_w*vx*scale/zoom, (self.view_h - _URMNM_WORLD_TOP - _URMNM_WORLD_FOOT)*vy*scale/zoom)
+                   self.view_w*vx*scale/zoom, (self.view_h - _URMNM_WORLD_TOP - self.foot())*vy*scale/zoom)
             canvas.rect(urmk_colour("story-overview-position"), tuple(int(round(v)) for v in box),
                         URMK_STORY_STROKES["overview-position"])
             track = (self.view_h - 6) * scale
@@ -972,7 +1006,7 @@ init 999 python:
             ground = Solid(self.ground)
             root.blit(renpy.render(ground, width, height, st, at), (0, 0))
             wx = int(round(_URMNM_WORLD_TOP*scale))
-            world_h = height - wx - int(round(_URMNM_WORLD_FOOT*scale))
+            world_h = height - wx - int(round(self.foot()*scale))
             world = renpy.Render(width, world_h)
             surface = world.canvas().get_surface()
             x, y, zoom = self.pose
@@ -1024,28 +1058,22 @@ init 999 python:
                 context += u" \u00b7 " + self.plan.note
             self.word(root, context, 149*scale, 27*scale,
                       "context", scale, st, at)
-            slot = self.inspecting or self.previous is not None
+            go_here = self.inspecting or self.taken is not None
+            slot = go_here or self.previous is not None
             slot_width = max(132, self.map.span(u"\u2039  Previous choice", "context") + 22)
             slot_left = self.view_w - 68 - slot_width
+            taken_width = max(56, self.map.span(u"Taken", "label") + 22)
+            taken_left = slot_left - taken_width - 8
+            self.header_button(root, hits, ("taken", None), u"Taken", "label", taken_left, taken_width, st, at)
             if slot:
-                hit = ("here", None) if self.inspecting else ("previous-choice", None)
-                words = u"Here  \u203a" if self.inspecting else u"\u2039  Previous choice"
-                role = "visit" if self.inspecting else "label"
-                rim = URMK_STORY_MARKS["here"][0][0] if self.inspecting else urmk_colour("story-back-rim")
-                fill = URMK_STORY_MARKS["here"][1][0] if self.inspecting else urmk_colour("story-back-fill")
-                _urmnm_canvas_rect(root, rim, URMK_STORY_RADII["back-outer"], slot_left*scale, 7*scale,
-                                    slot_width*scale, 31*scale, scale)
-                _urmnm_canvas_rect(root, fill, URMK_STORY_RADII["back-inner"], (slot_left+1)*scale,
-                                    8*scale, (slot_width-2)*scale, 29*scale, scale)
-                word_x = slot_left + (slot_width - self.map.span(words, role)) / 2
-                self.word(root, words, word_x*scale, 27*scale, role, scale, st, at, self.pointed == hit)
-                hits.append((hit, slot_left*scale, 7*scale, slot_width*scale, 31*scale))
+                hit = ("here", None) if go_here else ("previous-choice", None)
+                words = u"Here  \u203a" if go_here else u"\u2039  Previous choice"
+                role = "visit" if go_here else "label"
+                self.header_button(root, hits, hit, words, role, slot_left, slot_width, st, at)
             if self.saved is not None:
-                left = self.view_w - 295
                 words = u"\u2039  Back to map"
                 label_width = max(121, self.map.span(words, "context") + 18)
-                if slot:
-                    left = slot_left - label_width - 8
+                left = taken_left - label_width - 8
                 _urmnm_canvas_rect(root, urmk_colour("story-back-rim"), URMK_STORY_RADII["back-outer"], left*scale, 12*scale,
                                     label_width*scale, 31*scale, scale)
                 _urmnm_canvas_rect(root, urmk_colour("story-back-fill"), URMK_STORY_RADII["back-inner"], (left+1)*scale, 13*scale,
@@ -1069,6 +1097,18 @@ init 999 python:
             self.hits = tuple(hits)
             return root
 
+        def header_button(self, root, hits, hit, words, role, left, width, st, at):
+            scale = self.scale
+            here = hit[0] == "here"
+            rim = URMK_STORY_MARKS["here"][0][0] if here else urmk_colour("story-back-rim")
+            fill = URMK_STORY_MARKS["here"][1][0] if here else urmk_colour("story-back-fill")
+            _urmnm_canvas_rect(root, rim, URMK_STORY_RADII["back-outer"], left*scale, 7*scale, width*scale, 31*scale, scale)
+            _urmnm_canvas_rect(root, fill, URMK_STORY_RADII["back-inner"], (left+1)*scale, 8*scale,
+                                (width-2)*scale, 29*scale, scale)
+            word_x = left + (width - self.map.span(words, role)) / 2
+            self.word(root, words, word_x*scale, 27*scale, role, scale, st, at, self.pointed == hit)
+            hits.append((hit, left*scale, 7*scale, width*scale, 31*scale))
+
         def action(self, hit):
             if hit is None:
                 return
@@ -1083,6 +1123,8 @@ init 999 python:
                 self.show_section(self.previous)
             elif what == "here":
                 self.return_here()
+            elif what == "taken":
+                self.toggle_taken()
             elif what == "back":
                 self.back()
             elif what == "close":
@@ -1097,6 +1139,15 @@ init 999 python:
             mx, my, zoom = self.pose
             if ev.type == e.KEYDOWN:
                 key = ev.key
+                if self.taken is not None:
+                    if key == e.K_ESCAPE:
+                        if self.taken.finding:
+                            self.taken.toggle_find()
+                        else:
+                            self.toggle_taken()
+                        raise renpy.IgnoreEvent()
+                    if self.taken.finding:
+                        return None
                 shift = getattr(ev, "mod", 0) & e.KMOD_SHIFT
                 step = (160 if shift else 40) / zoom
                 arrows = {e.K_LEFT: (-step, 0), e.K_RIGHT: (step, 0),
@@ -1127,7 +1178,7 @@ init 999 python:
                     if moved or (x-px)**2 + (y-py)**2 > 16:
                         if action == ("scroll", None):
                             self.move(hold_x + (x-px) * self.map.width / (self.view_w*self.scale), hold_y, zoom)
-                        elif _URMNM_WORLD_TOP*self.scale <= py < (self.view_h-_URMNM_WORLD_FOOT)*self.scale:
+                        elif _URMNM_WORLD_TOP*self.scale <= py < (self.view_h-self.foot())*self.scale:
                             self.move(hold_x - (x-px)/(zoom*self.scale), hold_y - (y-py)/(zoom*self.scale), zoom)
                         self.press = (px, py, hold_x, hold_y, action, True)
                 else:
@@ -1247,6 +1298,8 @@ init 999 python:
         view.refreshing = True
         if view.inspecting:
             view.return_here()
+        else:
+            view.close_taken()
         view.stock = _urmnm_stock_section(current, caller, offered=offered)
         view.previous = _urmnm_stock_section(current, caller, True, offered) if view.stock else None
         steps = _urmnm_canvas_job(view.view_w, view.scale, current, caller, receipts, hidden, replay, view.stock)
@@ -1264,7 +1317,7 @@ init 999 python:
         _urmnm_canvas_state()["pending"] = pending
         _urmnm_canvas_continue(pending)
 
-    def _urmnm_canvas_open():
+    def _urmnm_canvas_open(offered=None):
         current, caller, receipts = _urmnm_route_live()
         if current is None or (type(current).__name__ != "Menu" and not _urmnm_route_say(current)):
             return False
@@ -1277,7 +1330,8 @@ init 999 python:
         anchor = _urmnm_route_owner(), current.name, caller
         stamp = _urm_store_stamp()
         warm = _urmnm_canvas_state().get("warm")
-        offered = () if replay else _urmnm_route_stock_options(current)
+        if offered is None:
+            offered = () if replay else _urmnm_route_stock_options(current)
         if warm is not None and warm[0] == _urmnm_canvas_key(anchor, stamp, hidden, offered):
             view = _URMNMCanvas(warm[1], plain, anchor, warm[2])
             view.stock = _urmnm_stock_section(current, caller, offered=offered)
@@ -1294,5 +1348,8 @@ init 999 python:
 
     def _urmnm_canvas_close():
         _urm_work_cancel("story choice inspection")
+        view = _urmnm_canvas_state().get("view")
+        if view is not None:
+            view.close_taken()
         _urmnm_canvas_release()
         _urmnm_canvas_state().pop("view", None)

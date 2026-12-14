@@ -1,6 +1,6 @@
 # Our own save page (game_fixes/89_saves): a band across the bottom, the
 # user's pick c2. Sizes at 1080 lines (urmk_px); the band is as wide as
-# the screen less 16 at each side, 540 high.
+# the screen less 16 at each side.
 
 screen urmsv_page():
     modal True
@@ -17,7 +17,7 @@ screen urmsv_page():
         timer 0.05 action Function(urmsv_shoot)
     else:
         $ _urmsvW = config.screen_width - urmk_px(32)
-        $ _urmsvH = urmk_px(540)
+        $ _urmsvH = urmk_px(460 if _urmsvS.view == 'timeline' else 540)
         $ _urmsvP = urmk_px(276)
         $ _urmsvPX = _urmsvW - urmk_px(32) - _urmsvP
         $ _urmsvA = _urmsvPX - urmk_px(32)
@@ -44,16 +44,15 @@ screen urmsv_page():
                     add urmsv_outline('accent-ink')
                 use urmsv_header(_urmsvS)
                 if _urmsvS.view == 'timeline':
-                    use urmsv_timeline(_urmsvS, _urmsvA)
+                    use urmsv_timeline(_urmsvS, _urmsvW - urmk_px(24))
                 else:
                     use urmsv_pages(_urmsvS, _urmsvA)
-                # the line between the saves and the resume save
-                frame:
-                    style 'urmk_frame'
-                    background urmk_pill(urmk_colour('divider'), 0)
-                    pos (_urmsvPX - urmk_px(20), urmk_px(140))
-                    xysize (max(1, urmk_px(2)), urmk_px(376))
-                use urmsv_resume_card(_urmsvPX, _urmsvP)
+                    frame:
+                        style 'urmk_frame'
+                        background urmk_pill(urmk_colour('divider'), 0)
+                        pos (_urmsvPX - urmk_px(20), urmk_px(140))
+                        xysize (max(1, urmk_px(2)), urmk_px(376))
+                    use urmsv_resume_card(_urmsvPX, _urmsvP)
         if _urmsvS.focus and not (_urmsvS.ask or _urmsvS.naming):
             use urmsv_bubble(_urmsvS, _urmsvTop)
         if _urmsvS.leaving:
@@ -68,25 +67,26 @@ screen urmsv_page():
 # The top row: Save | Load, what a click does, where the player was last,
 # Timeline | Pages, the settings and close.
 screen urmsv_header(st):
-    $ _urmsvN = urmsv_newest()
-    $ _urmsvHint, _urmsvLast = urmsv_header_words()
     hbox:
         pos (urmk_px(32), urmk_px(24))
         ysize urmk_px(48)
         spacing urmk_px(16)
         use urmk_choices([(u'Save', Function(urmsv_set_mode, 'save'), st.mode == 'save'),
                           (u'Load', Function(urmsv_set_mode, 'load'), st.mode == 'load')])
-        if _urmsvHint:
-            text _urmsvHint style 'urmk_s' color urmk_colour(urmsv_hint_tone()) yalign 0.5 substitute False
-        if _urmsvN is not None and _urmsvLast:
-            frame:
-                style 'urmk_frame'
-                background urmk_pill(urmk_colour('divider'), 0)
-                xysize (max(1, urmk_px(2)), urmk_px(24))
-                yalign 0.5
-            text u'You were last at' style 'urmk_s' color urmk_colour('ink-muted') yalign 0.5
-            text _urmsvLast style 'urmk_m_medium' yalign 0.5 substitute False
-            text (u'\u00b7 ' + urmsv_when(_urmsvN)) style 'urmk_s' color urmk_colour('ink-muted') yalign 0.5 substitute False
+        if st.view == 'pages' or st.note or st.carry:
+            $ _urmsvHint, _urmsvLast = urmsv_header_words()
+            if _urmsvHint:
+                add urmk_word(_urmsvHint, style='urmk_s', color=urmk_colour(urmsv_hint_tone()), yalign=0.5)
+            $ _urmsvN = urmsv_newest()
+            if _urmsvN is not None and _urmsvLast and st.view == 'pages':
+                frame:
+                    style 'urmk_frame'
+                    background urmk_pill(urmk_colour('divider'), 0)
+                    xysize (max(1, urmk_px(2)), urmk_px(24))
+                    yalign 0.5
+                add urmk_word(u'You were last at', style='urmk_s', color=urmk_colour('ink-muted'), yalign=0.5)
+                add urmk_word(_urmsvLast, style='urmk_m_medium', yalign=0.5)
+                add urmk_word(u'\u00b7 ' + urmsv_when(_urmsvN), style='urmk_s', color=urmk_colour('ink-muted'), yalign=0.5)
     hbox:
         xalign 1.0
         xoffset -urmk_px(24)
@@ -98,26 +98,9 @@ screen urmsv_header(st):
             yalign 0.5
             use urmk_choices([(u'Timeline', Function(urmsv_set_view, 'timeline'), st.view == 'timeline'),
                               (u'Pages', Function(urmsv_set_view, 'pages'), st.view == 'pages')])
-        use urmk_button(u'', ToggleField(st, 'gear'), 'plain', 'big', u'\ue8b8')
+        if st.view == 'pages':
+            use urmk_button(u'', ToggleField(st, 'gear'), 'plain', 'big', u'\ue8b8')
         use urmk_button(u'', Function(urmsv_close), 'plain', 'big', u'\ue5cd')
-
-# A pill of a strip: a filter, a page; on: picked; count after the words.
-screen urmsv_pill(words, action, on=False, count=None, edit=None):
-    button:
-        style 'urmk_button'
-        background urmk_pill(urmk_colour('accent' if on else 'plain-bg'), urmk_px(URMK_SAVE_RADII['pill']))
-        hover_background urmk_pill(urmk_colour('accent' if on else 'surface-2'), urmk_px(URMK_SAVE_RADII['pill']))
-        ysize urmk_px(40)
-        xpadding urmk_px(16)
-        action action
-        hbox:
-            yalign 0.5
-            spacing urmk_px(8)
-            text words style 'urmk_s_medium' color urmk_colour('on-accent' if on else 'plain-ink') yalign 0.5 substitute False
-            if count is not None:
-                text ('%d' % count) style 'urmk_s_medium' color urmk_colour('on-accent' if on else 'ink-muted') yalign 0.5
-            if edit:
-                text u'\ue3c9' style 'urmk_icon' size urmk_px(URMK_UI_ICON_SIZE['save-rename']) color urmk_colour('on-accent' if on else 'plain-ink') yalign 0.5
 
 # A box to type in (the save's name, a page number, a page's name).
 screen urmsv_field(value, width, height=56):
@@ -153,82 +136,49 @@ screen urmsv_goto(st):
 # ---- the timeline
 
 screen urmsv_timeline(st, area):
-    $ _urmsvI, _urmsvEarlier, _urmsvLater = urmsv_timeline(area)
-    # the strip: All, Quick, Auto, then the pages
-    hbox:
-        pos (urmk_px(32), urmk_px(88))
-        spacing urmk_px(8)
-        $ _urmsvPills, _urmsvMore = urmsv_pills_shown(area)
-        if st.pill_from:
-            use urmk_button(u'', Function(urmsv_pills_step, -1), 'quiet', 'small', u'\ue5cb')
-        for _urmsvWd, _urmsvC, _urmsvK in _urmsvPills:
-            use urmsv_pill(_urmsvWd, Function(urmsv_set_pill, _urmsvK), st.pill == _urmsvK, _urmsvC)
-            if _urmsvK == 'auto':
-                frame:
-                    style 'urmk_frame'
-                    background urmk_pill(urmk_colour('divider'), 0)
-                    xysize (max(1, urmk_px(2)), urmk_px(24))
-                    yalign 0.5
-        if _urmsvMore:
-            use urmk_button(u'', Function(urmsv_pills_step, 1), 'quiet', 'small', u'\ue5cc')
-        use urmsv_goto(st)
-    hbox:
-        xpos area
-        xanchor 1.0
-        ypos urmk_px(96)
-        spacing urmk_px(8)
-        add urmsv_ring_dot(16) yalign 0.5
-        text u'auto' style 'urmk_s' color urmk_colour('ink-muted') yalign 0.5
-        null width urmk_px(4)
-        add urmsv_diamond(12) yalign 0.5
-        text u'quick' style 'urmk_s' color urmk_colour('ink-muted') yalign 0.5
-        null width urmk_px(4)
-        frame:
-            style 'urmk_frame'
-            background urmk_back('plain').image
-            xysize (urmk_px(22), urmk_px(16))
-            yalign 0.5
-        text u'on a page' style 'urmk_s' color urmk_colour('ink-muted') yalign 0.5
+    $ _urmsvNext = urmsv_next_words() if st.mode == 'save' else None
+    $ _urmsvI, _urmsvEarlier, _urmsvLater = urmsv_timeline(area, _urmsvNext)
     # the line
     frame:
         style 'urmk_frame'
         background urmk_pill(urmk_colour('line'), 0)
-        pos (0, urmk_px(420))
+        pos (0, urmk_px(340))
         xysize (area, max(1, urmk_px(2)))
-    for _urmsvKd, _urmsvX, _urmsvR in _urmsvI:
+    for _urmsvItem index (_urmsvItem[0], _urmsvItem[1] if _urmsvItem[0] == 'day' else _urmsvItem[2].slot) in _urmsvI:
+        $ _urmsvKd, _urmsvX, _urmsvR = _urmsvItem
         if _urmsvKd == 'day':
             frame:
                 style 'urmk_frame'
                 background urmk_pill(urmk_colour('divider'), 0)
-                pos (_urmsvX, urmk_px(140))
-                xysize (max(1, urmk_px(2)), urmk_px(300))
-            text _urmsvR.upper() style 'urmk_s_medium' color urmk_colour('ink-muted') pos (_urmsvX + urmk_px(12), urmk_px(140)) substitute False
+                pos (_urmsvX, urmk_px(84))
+                xysize (max(1, urmk_px(2)), urmk_px(276))
+            add urmk_word(_urmsvR.upper(), style='urmk_s_medium', color=urmk_colour('ink-muted'), pos=(_urmsvX + urmk_px(12), urmk_px(84)))
         elif _urmsvKd == 'card':
             use urmsv_card(st, _urmsvR, _urmsvX)
         else:
             use urmsv_dot(st, _urmsvR, _urmsvX)
     if not _urmsvI:
-        text urmsv_none_words() style 'urmk_m' color urmk_colour('ink-muted') pos (urmk_px(32), urmk_px(260)) substitute False
+        add urmk_word(urmsv_empty_words(), style='urmk_m', color=urmk_colour('ink-muted'), pos=(urmk_px(32), urmk_px(180)))
     if _urmsvEarlier:
-        add urmsv_fade(urmk_px(220), urmk_px(400)) pos (0, urmk_px(132))
+        add urmsv_fade(urmk_px(220), urmk_px(352)) pos (0, urmk_px(76))
         frame:
             style 'urmk_frame'
-            pos (urmk_px(24), urmk_px(256))
+            pos (urmk_px(24), urmk_px(176))
             use urmk_button(u'Earlier', Function(urmsv_earlier), 'plain', 'small', u'\ue5cb')
     if _urmsvLater:
         frame:
             style 'urmk_frame'
-            pos (area - urmk_px(24), urmk_px(450))
+            pos (area - urmk_px(24), urmk_px(370))
             xanchor 1.0
             use urmk_button(u'Later', Function(urmsv_later), 'plain', 'small', u'\ue5cc')
-    if st.mode == 'save' and st.pill == 'all':
+    if _urmsvNext:
         # where Save now saves, at the right end of the line
         $ _urmsvSX = area - urmk_px(224 + 8)
         frame:
             style 'urmk_frame'
             background urmk_pill(urmk_colour('save-card-current'), urmk_px(URMK_SAVE_RADII['card']))
             foreground urmsv_outline('accent-ink', 14, True)
-            pos (_urmsvSX, urmk_px(196))
+            pos (_urmsvSX, urmk_px(116))
             xysize (urmk_px(224), urmk_px(176))
             vbox:
                 align (0.5, 0.5)
@@ -237,22 +187,23 @@ screen urmsv_timeline(st, area):
                     style 'urmk_frame'
                     xalign 0.5
                     use urmk_button(u'Save now', Function(urmsv_save_now), 'main', 'big', u'\ue145')
-                text urmsv_next_words() style 'urmk_s' color urmk_colour('ink-muted') xalign 0.5 substitute False
-        add urmsv_dashes(urmk_px(48)) pos (_urmsvSX + urmk_px(112) - 1, urmk_px(372))
+                add urmk_word(_urmsvNext, style='urmk_s', color=urmk_colour('ink-muted'), xalign=0.5)
+        add urmsv_dashes(urmk_px(48)) pos (_urmsvSX + urmk_px(112) - 1, urmk_px(292))
 
 # A save on a page, as a card on the line.
 screen urmsv_card(st, r, x):
     $ _urmsvOn = st.focus == r.slot
-    $ _urmsvNew = urmsv_newest_card()
+    $ _urmsvSaving = st.mode == 'save' and urmsv_can_save(r.slot)
+    $ _urmsvAction = _urmsvSaving or st.mode == 'load'
     button:
         style 'urmk_button'
         background urmk_back('plain', hover=_urmsvOn).image
         hover_background urmk_back('plain', hover=True).image
-        foreground (urmsv_outline('accent-ink', 14) if _urmsvOn and st.mode == 'save' else None)
-        pos (x, urmk_px(196))
+        foreground (urmsv_outline('accent-ink', 14) if _urmsvOn and _urmsvSaving else None)
+        pos (x, urmk_px(116))
         xysize (urmk_px(184), urmk_px(176))
         padding (urmk_px(12), urmk_px(12))
-        action Function(urmsv_click, r.slot)
+        action (Function(urmsv_click, r.slot) if _urmsvAction else NullAction())
         hovered Function(urmsv_hover, r.slot)
         unhovered Function(urmsv_unhover, r.slot)
         vbox:
@@ -260,28 +211,20 @@ screen urmsv_card(st, r, x):
             fixed:
                 xysize (urmk_px(160), urmk_px(90))
                 add urmsv_thumb(r.slot, urmk_px(160), urmk_px(90))
-                if _urmsvOn:
+                if _urmsvOn and _urmsvAction:
                     add urmsv_veil(urmk_px(160), urmk_px(90))
                     frame:
                         style 'urmk_frame'
                         align (0.5, 0.5)
                         use urmsv_over(st.mode)
-            text urmsv_fit(urmsv_title(r), 'urmk_s_medium', urmk_px(160)) style 'urmk_s_medium' substitute False
-            hbox:
-                spacing urmk_px(8)
-                text (urmsv_clock(r.when) + u' \u00b7 ' + urmsv_place(r)) style 'urmk_s' color urmk_colour('ink-muted') substitute False yalign 0.5
+            add urmk_word(urmsv_fit(urmsv_title(r), 'urmk_s_medium', urmk_px(160)), style='urmk_s_medium')
+            add urmk_word(urmsv_clock(r.when), style='urmk_s', color=urmk_colour('ink-muted'))
     frame:
         style 'urmk_frame'
         background urmk_pill(urmk_colour('line'), 0)
-        pos (x + urmk_px(92) - 1, urmk_px(372))
+        pos (x + urmk_px(92) - 1, urmk_px(292))
         xysize (max(1, urmk_px(2)), urmk_px(48))
-    add urmsv_node(12) pos (x + urmk_px(92) - urmk_px(6), urmk_px(415))
-    if _urmsvNew is r:
-        frame:
-            style 'urmk_frame'
-            pos (x + urmk_px(184) - urmk_px(8), urmk_px(196) - urmk_px(12))
-            xanchor 1.0
-            use urmk_chip(u'Newest', 'set')
+    add urmsv_node(12) pos (x + urmk_px(92) - urmk_px(6), urmk_px(335))
 
 # What a click on a card does, on its picture.
 screen urmsv_over(mode):
@@ -291,7 +234,7 @@ screen urmsv_over(mode):
             background urmk_pill(urmk_colour('accent'), urmk_px(URMK_SAVE_RADII['control']))
             ysize urmk_px(32)
             xpadding urmk_px(16)
-            text u'Save over' style 'urmk_s_medium' color urmk_colour('on-accent') yalign 0.5
+            add urmk_word(u'Save over', style='urmk_s_medium', color=urmk_colour('on-accent'), yalign=0.5)
     else:
         frame:
             style 'urmk_frame'
@@ -301,17 +244,17 @@ screen urmsv_over(mode):
             hbox:
                 yalign 0.5
                 spacing urmk_px(4)
-                text u'\ue037' style 'urmk_icon' size urmk_px(URMK_UI_ICON_SIZE['save-resume']) yalign 0.5
-                text u'Load' style 'urmk_s_medium' yalign 0.5
+                add urmk_word(u'\ue037', style='urmk_icon', size=urmk_px(URMK_UI_ICON_SIZE['save-resume']), yalign=0.5)
+                add urmk_word(u'Load', style='urmk_s_medium', yalign=0.5)
 
 # An auto or quick save: a mark on the line and its time.
 screen urmsv_dot(st, r, x):
     $ _urmsvOn = st.focus == r.slot
     button:
         style 'urmk_button'
-        pos (x, urmk_px(400))
+        pos (x, urmk_px(320))
         xysize (urmk_px(56), urmk_px(72))
-        action Function(urmsv_click, r.slot)
+        action (Function(urmsv_click, r.slot) if st.mode == 'load' or urmsv_can_save(r.slot) else NullAction())
         hovered Function(urmsv_hover, r.slot)
         unhovered Function(urmsv_unhover, r.slot)
         fixed:
@@ -319,7 +262,7 @@ screen urmsv_dot(st, r, x):
                 add urmsv_ring_dot(24 if _urmsvOn else 20) align (0.5, 0.0) yoffset urmk_px(11 if not _urmsvOn else 9)
             else:
                 add urmsv_diamond(18 if _urmsvOn else 14) align (0.5, 0.0) yoffset urmk_px(13 if not _urmsvOn else 11)
-            text urmsv_clock(r.when) style 'urmk_s' color urmk_colour('ink' if _urmsvOn else 'ink-muted') xalign 0.5 ypos urmk_px(40)
+            add urmk_word(urmsv_clock(r.when), style='urmk_s', color=urmk_colour('ink' if _urmsvOn else 'ink-muted'), xalign=0.5, ypos=urmk_px(40))
 
 # ---- pages: the engine's page strip and the page's 3 x 3 slots
 
@@ -340,24 +283,28 @@ screen urmsv_pages(st, area):
             drag:
                 drag_name urmsv_drag_name('page', _urmsvKey)
                 draggable False
-                droppable True
+                droppable str(_urmsvKey).isdigit()
                 pos (_urmsvPX, urmk_px(88))
                 clicked Function(urmsv_page_pill, _urmsvKey)
                 use urmsv_pill_face(_urmsvWd, _urmsvOn, None, _urmsvOn and str(_urmsvKey).isdigit())
-        for _urmsvN, _urmsvR in urmsv_slots():
+        for _urmsvTile index _urmsvTile[0] in urmsv_slots():
+            $ _urmsvN, _urmsvR = _urmsvTile
             $ _urmsvX, _urmsvY, _urmsvTW = urmsv_tile_box(_urmsvN, area)
-            $ _urmsvSlot = '%s-%d' % (_urmsvPage, _urmsvN)
+            $ _urmsvSlot = urmsv_slot_name(_urmsvPage, _urmsvN)
+            $ _urmsvDrop = _urmsvPage.isdigit()
+            $ _urmsvSave = st.mode == 'save' and urmsv_can_save(_urmsvSlot)
+            $ _urmsvClick = _urmsvDrop if st.carry else _urmsvSave or st.mode == 'load'
             drag:
                 drag_name urmsv_drag_name('slot', _urmsvSlot)
                 draggable (_urmsvR is not None and not st.carry)
-                droppable True
+                droppable _urmsvDrop
                 drag_raise True
                 dropped urmsv_dropped
                 pos (_urmsvX, _urmsvY)
-                clicked Function(urmsv_click, _urmsvSlot)
+                clicked (Function(urmsv_click, _urmsvSlot) if _urmsvClick else NullAction())
                 hovered Function(urmsv_hover, _urmsvSlot if _urmsvR is not None else ('empty', _urmsvSlot))
                 unhovered Function(urmsv_unhover)
-                use urmsv_tile(st, _urmsvN, _urmsvR, _urmsvSlot, _urmsvTW)
+                use urmsv_tile(st, _urmsvN, _urmsvR, _urmsvSlot, _urmsvTW, _urmsvSave, _urmsvDrop and st.carry)
     if st.editing == 'page':
         # the shown page's name, typed into the engine's own page name
         for _urmsvKey, _urmsvPX, _urmsvPW, _urmsvWd, _urmsvOn in _urmsvStrip:
@@ -388,14 +335,14 @@ screen urmsv_pill_face(words, on=False, count=None, edit=False):
                 text u'\ue3c9' style 'urmk_icon' size urmk_px(URMK_UI_ICON_SIZE['save-rename']) color urmk_colour('on-accent' if on else 'plain-ink') yalign 0.5
 
 # One slot of the page.
-screen urmsv_tile(st, n, r, slot, width):
+screen urmsv_tile(st, n, r, slot, width, can_save, can_put):
     $ _urmsvOn = st.focus == slot or st.focus == ('empty', slot)
     $ _urmsvTH = urmsv_tile_h()
     if r is not None:
         frame:
             style 'urmk_frame'
             background urmk_back('plain', hover=_urmsvOn).image
-            foreground (urmsv_outline('accent-ink', 14) if _urmsvOn and st.mode == 'save' else None)
+            foreground (urmsv_outline('accent-ink', 14) if _urmsvOn and can_save else None)
             xysize (width, _urmsvTH)
             padding (urmk_px(11), urmk_px(11))
             hbox:
@@ -411,7 +358,7 @@ screen urmsv_tile(st, n, r, slot, width):
                         null height urmk_px(4)
                         use urmk_chip(u'Newest', 'set')
     else:
-        $ _urmsvLive = _urmsvOn and st.mode == 'save' or (_urmsvOn and st.carry)
+        $ _urmsvLive = _urmsvOn and (can_put if st.carry else can_save)
         frame:
             style 'urmk_frame'
             background (urmk_pill(urmk_colour('save-tile-current'), urmk_px(URMK_SAVE_RADII['tile'])) if _urmsvLive else None)
@@ -433,10 +380,10 @@ screen urmsv_tile(st, n, r, slot, width):
                             spacing urmk_px(8)
                             text u'\ue145' style 'urmk_icon' color urmk_colour('on-accent') yalign 0.5
                             text u'Save here' style 'urmk_s_medium' color urmk_colour('on-accent') yalign 0.5
-                elif st.carry:
+                elif can_put:
                     text (u'Put it here' if _urmsvOn else u'Empty') style 'urmk_s' color urmk_colour('ink' if _urmsvOn else 'ink-muted') yalign 0.5
                 else:
-                    text (u'Empty \u00b7 click to save here' if st.mode == 'save' else u'Empty') style 'urmk_s' color urmk_colour('ink-muted') yalign 0.5
+                    text (u'Empty \u00b7 click to save here' if can_save and not st.carry else u'Empty') style 'urmk_s' color urmk_colour('ink-muted') yalign 0.5
 
 # ---- the resume save, at the right
 
@@ -475,40 +422,51 @@ screen urmsv_resume_card(x, width):
 
 # ---- bubbles above the band
 
-# The save pointed at: its picture big, when it was made, where it sits,
-# and move, copy, delete.
+# Recorded choices in this slot, with the existing save-management actions.
 screen urmsv_bubble(st, top):
     $ _urmsvR = urmsv_focus_row()
     if _urmsvR is not None:
-        $ _urmsvX = urmsv_bubble_x(urmk_px(480))
-        # pointed at, the bubble stays (its height as the kit lays it out)
+        $ _urmsvWide = min(urmk_px(480), config.screen_width - urmk_px(32))
+        $ _urmsvContent = _urmsvWide - urmk_px(32)
+        $ _urmsvPreview = urmsv_preview(_urmsvR, _urmsvContent)
+        $ _urmsvX = urmsv_bubble_x(_urmsvWide)
+        $ _urmsvBody = min(urmk_px(208), max(urmk_px(44), urmk_px(36 * min(12, len(_urmsvPreview.raw)))))
+        $ _urmsvBody = min(_urmsvBody, max(urmk_px(44), top - urmk_px(156)))
+        $ _urmsvFull = _urmsvBody + urmk_px(128)
         mousearea:
-            area (_urmsvX, top - urmk_px(12 + 424), urmk_px(480), urmk_px(424))
+            area (_urmsvX, top - urmk_px(12) - _urmsvFull, _urmsvWide, _urmsvFull)
             hovered Function(urmsv_bubble_kept)
             unhovered Function(urmsv_unhover)
-        use urmk_window('bubble', xa=0.0, ya=1.0, x=urmsv_at1080(_urmsvX), y=urmsv_above(top), width=480, pad=(16, 16)):
-                vbox:
-                    spacing urmk_px(12)
-                    add urmsv_thumb(_urmsvR.slot, urmk_px(448), urmk_px(252))
-                    vbox:
-                        text urmsv_title(_urmsvR) style 'urmk_m_medium' substitute False
-                        hbox:
-                            xfill True
-                            text urmsv_long_when(_urmsvR) style 'urmk_s' color urmk_colour('ink-muted') substitute False yalign 0.5
-                            frame:
-                                style 'urmk_frame'
-                                xalign 1.0
-                                use urmk_chip(urmsv_where(_urmsvR), 'plain')
-                    hbox:
-                        xfill True
-                        spacing urmk_px(8)
-                        text (u'Click it to load it (asks first)' if st.mode == 'load' else u'Click it to save over it (asks first)') style 'urmk_s' color urmk_colour('ink-muted') yalign 0.5
-                        hbox:
-                            xalign 1.0
-                            spacing urmk_px(8)
-                            use urmk_button(u'', Function(urmsv_pick_up, _urmsvR.slot, False), 'plain', 'small', u'\ue675')
-                            use urmk_button(u'', Function(urmsv_pick_up, _urmsvR.slot, True), 'plain', 'small', u'\ue14d')
-                            use urmk_button(u'', Function(urmsv_delete, _urmsvR.slot), 'plain', 'small', u'\ue872')
+        use urmk_window('bubble', xa=0.0, ya=1.0, x=urmsv_at1080(_urmsvX), y=urmsv_above(top), width=urmsv_at1080(_urmsvWide), pad=(16, 16)):
+            vbox:
+                spacing urmk_px(8)
+                add urmk_word(u'Choices in this save', style='urmk_m_medium')
+                if _urmsvPreview.words:
+                    if _urmsvPreview.older:
+                        add urmk_word(u'Earlier choices omitted', style='urmk_s', color=urmk_colour('ink-muted'))
+                    $ _urmsvTopSpace, _urmsvBottomSpace, _urmsvWords = _urmsvPreview.window(_urmsvBody)
+                    viewport:
+                        xysize (_urmsvContent, _urmsvBody)
+                        yadjustment _urmsvPreview.scroll
+                        mousewheel True
+                        draggable True
+                        vbox:
+                            null height _urmsvTopSpace
+                            for _urmsvItem index _urmsvItem[0] in _urmsvWords:
+                                fixed:
+                                    xysize (_urmsvContent, _urmsvItem[1][1])
+                                    add _urmsvPreview.word(_urmsvItem[1][0])
+                            null height _urmsvBottomSpace
+                elif not _urmsvPreview.ready:
+                    add urmk_word(u'Reading choices…', style='urmk_s', color=urmk_colour('ink-muted'))
+                else:
+                    add urmk_word(u'No recorded choices', style='urmk_s', color=urmk_colour('ink-muted'))
+                hbox:
+                    xalign 1.0
+                    spacing urmk_px(8)
+                    use urmk_button(u'', Function(urmsv_pick_up, _urmsvR.slot, False), 'plain', 'small', u'\ue675', hint=u'Move save')
+                    use urmk_button(u'', Function(urmsv_pick_up, _urmsvR.slot, True), 'plain', 'small', u'\ue14d', hint=u'Copy save')
+                    use urmk_button(u'', Function(urmsv_delete, _urmsvR.slot), 'plain', 'small', u'\ue872', hint=u'Delete save')
 
 # The four settings, as switches.
 screen urmsv_gear(top):

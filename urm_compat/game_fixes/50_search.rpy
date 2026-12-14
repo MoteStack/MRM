@@ -654,6 +654,7 @@ init 999 python:
             self.catalog = None          # python_list of _URMCPEntry
             self.by_path = python_dict()
             self.vocab = None            # deletion -> words, for forgiving typos
+            self.tag_vocab = None        # only tag words, refreshed after an edit
             self.lines = None            # (language, python_list of _URMCPLine)
             self.lines_vocab = None      # the lines' words for forgiving typos, made with them
             self.labels = None           # (the script, ((label, its words), ...))
@@ -670,6 +671,8 @@ init 999 python:
             self.result = None           # _URMCPResult of the query
             self.selected = None         # a path, or a line
             self.selected_line = None    # the exact line or choice behind the selected position
+            self.route_request = None
+            self.route_answer = None
             self.editing = None          # a path
             self.edit_text = u""
             self.edit_error = None
@@ -940,6 +943,7 @@ init 999 python:
 
     def _urmcp_clear_story_selection(st):
         if st.selected is not None and st.selected.startswith(u"line:"):
+            _urmcp_route_clear(st)
             st.selected = None
             st.selected_line = None
 
@@ -1081,6 +1085,15 @@ init 999 python:
         st.vocab = vocab
         return vocab
 
+    def _urmcp_tag_vocab(st):
+        if st.tag_vocab is None:
+            words = python_set(word for tag in _urm_var_tags().values() for word in _urmcp_norm(tag).split())
+            vocab = python_dict()
+            for word in words:
+                _urmcp_vocab_add(vocab, word)
+            st.tag_vocab = vocab
+        return st.tag_vocab
+
     def _urmcp_forgiven(token):
         """The words a typed word may have meant: one letter off. A word of
         three letters or fewer is never forgiven."""
@@ -1088,7 +1101,8 @@ init 999 python:
         if len(token) < 4 or token.isdigit():
             return ()
         _urmcp_lines()
-        tables = (_urmcp_vocab(), getattr(_urmcp_state(), "lines_vocab", None) or python_dict())
+        st = _urmcp_state()
+        tables = (_urmcp_vocab(), _urmcp_tag_vocab(st), st.lines_vocab or python_dict())
         out = python_set()
         for cut in _urmcp_deletes(token):
             for vocab in tables:
@@ -1124,6 +1138,7 @@ init 999 python:
                            else False if low in (u"false", u"off", u"no") else None)
             self.numeric = _urmcp_number_test(low)
             self._near = python_dict()
+            self.tags = _urm_var_tags()
 
         def near(self, token):
             found = self._near.get(token)
@@ -1190,6 +1205,12 @@ init 999 python:
         if ask.empty:
             return None
         tier = _urmcp_name_tier(ask, entry.words, _urmcp_norm(entry.leaf))
+        tag = ask.tags.get(entry.path)
+        if tag is not None:
+            words = _urmcp_norm(tag)
+            tagged = (0 if ask.phrase == tag.lower() else _urmcp_name_tier(ask, words, words))
+            if tagged is not None and (tier is None or tagged < tier):
+                tier = tagged
         if tier is not None and tier < 3:
             return tier
         if _urmcp_value_hit(ask, entry.kind, entry.value):
@@ -1405,6 +1426,11 @@ init 999 python:
         store has not changed since the last catalog; otherwise the window
         opens at once and its catalog builds behind it between frames."""
 
+        if not (renpy.get_screen("urmcp_sheet", layer="screens")
+                or renpy.get_screen("urmcp_page", layer="screens")):
+            provider = _urm_dialogue_route()
+            if provider is not None:
+                provider.observe(True)
         st = _urmcp_state()
         st.full = bool(full)
         st.search_language = _urmcp_language()
@@ -1434,6 +1460,7 @@ init 999 python:
         else:
             st.reading = True
             st.result = None
+            query_tags = python_list()
 
             def job():
                 for said in _urmcp_build_steps():
@@ -1443,12 +1470,13 @@ init 999 python:
                     yield said
                 if st.language_reading:
                     return
+                query_tags.append(_urm_var_tags())
                 for said in _urmcp_find_steps(st.query):
                     yield said
 
             def then(result):
                 st.reading = False
-                if st.language_reading:
+                if st.language_reading or (st.query and query_tags and _urm_var_tags() is not query_tags[0]):
                     return          # the queued query will use this catalog
                 st.result = result if result is not None else _URMCPResult()
                 st.result_query = st.query
@@ -1478,6 +1506,10 @@ init 999 python:
         renpy.hide_screen("urmcp_page", layer="screens")
         _urm_work_cancel("search open")
         _urm_work_cancel("search")
+        _urmcp_route_clear(st)
+        provider = _urm_dialogue_route()
+        if provider is not None:
+            provider.observe(False)
         st.reading = False
         st.language_reading = False
         renpy.restart_interaction()
@@ -1600,6 +1632,19 @@ init 999 python:
         _urm_work_cancel("search lines")
         _urmcp_queue_query(st, st.query)
 
+    def _urmcp_tags_changed():
+        st = getattr(_URMMemory, "search_page", None)
+        if st is None:
+            return
+        st.tag_vocab = None
+        st.result_query = None
+        if st.query and (renpy.get_screen("urmcp_sheet", layer="screens") or
+                         renpy.get_screen("urmcp_page", layer="screens")):
+            _urm_work_cancel("search")
+            _urmcp_queue_query(st, st.query)
+
+    _urm_setting_watch(_URM_VAR_TAGS, _urmcp_tags_changed)
+
     def urmcp_pill(pill):
         """Show one group of what was found (the search found them all)."""
         st = _urmcp_state()
@@ -1612,6 +1657,8 @@ init 999 python:
 
     def urmcp_tab(tab):
         st = _urmcp_state()
+        if tab != "find":
+            _urmcp_route_clear(st)
         st.tab = tab
         st.pill = "changed" if tab == "changes" else "all"
         st.editing = None
@@ -1638,6 +1685,8 @@ init 999 python:
 
     def urmcp_select(what):
         st = _urmcp_state()
+        if st.selected != what:
+            _urmcp_route_clear(st)
         st.selected = None if st.selected == what and not st.full else what
         st.selected_line = _urmcp_row_line(st, st.selected)
         st.undo = None
@@ -2439,6 +2488,9 @@ init 999 python:
     def urmcp_name(entry):
         """(owner words, the name) of a row: mc \u203a stats \u203a, luck."""
 
+        tag = _urm_var_tag(entry.path)
+        if tag is not None:
+            return u"", tag
         owners = u" \u203a ".join(entry.owners)
         return owners, entry.leaf
 
@@ -2469,11 +2521,11 @@ init 999 python:
             return (kind, u"%d inside" % (entry.inside if entry is not None else 0))
         return ("other", u"")
 
-    def urmcp_line_note(line):
+    def urmcp_line_note(line, scene_name=True):
         """Line \u00b7 Caf\u00e9 \u00b7 seen"""
 
-        parts = python_list((u"Line" if line.kind == "line" else u"Choice",))
-        scene = _urmcp_scene(line.node)
+        parts = python_list((u"Choice" if line.kind != "line" else u"Line" if scene_name else u"Dialogue",))
+        scene = _urmcp_scene(line.node) if scene_name else None
         if scene:
             parts.append(scene)
         if line.kind == "line":
@@ -2840,7 +2892,7 @@ init 999 python:
             out.append((entry.path, owners, name, kind, words, note, fold))
         return out
 
-    def urmcp_line_rows(group):
+    def urmcp_line_rows(group, scene_name=True):
         """[(key, text, note)] of the lines or the choices found."""
 
         st = _urmcp_state()
@@ -2852,7 +2904,7 @@ init 999 python:
         out = python_list()
         for place in getattr(st.result, group)[:_urmcp_room(group)]:
             line = lines[place]
-            out.append((u"line:%d" % place, line.text, urmcp_line_note(line)))
+            out.append((u"line:%d" % place, line.text, urmcp_line_note(line, scene_name)))
         return out
 
     def urmcp_label_rows():
@@ -2897,8 +2949,8 @@ init 999 python:
         return st.result.engine[0].path
 
     def urmcp_title(path):
-        """The raw variable name including its owner."""
-        return _urmm_pretty(path)
+        """The tag or the original variable name including its owner."""
+        return _urm_var_tag(path, _urmm_pretty(path))
 
     def urmcp_since_words():
         """[(key, words, there)] of the moments "changed since" can use."""
@@ -2961,6 +3013,69 @@ init 999 python:
         place = int(key[5:])
         lines = st.lines[1]
         return lines[place] if place < len(lines) else None
+
+    def _urmcp_route_clear(st):
+        if st.route_request is not None:
+            _urm_work_cancel("search dialogue route")
+        st.route_request = st.route_answer = None
+
+    def _urmcp_route_line(st, key):
+        if not st.full or st.tab != "find" or st.selected != key:
+            return None
+        line = _urmcp_row_line(st, key)
+        return line if line is st.selected_line and line is not None and line.kind == "line" else None
+
+    def _urmcp_route_read(st, provider, request):
+        st.route_request, st.route_answer = request, None
+        key, line, origin = request
+
+        def then(answer):
+            if (st.route_request is request and _urmcp_route_line(st, key) is line
+                    and renpy.get_screen("urmcp_page", layer="screens") is not None):
+                if answer is not None and provider.holds(answer):
+                    st.route_answer = answer
+                renpy.restart_interaction()
+
+        _urm_work_slices("search dialogue route", lambda: provider.steps(origin, line.node, line.seen_node),
+                         then, first=True)
+
+    def urmcp_route_waiting():
+        return _urm_work_state("search dialogue route") in ("waiting", "running")
+
+    def urmcp_route_words(key):
+        """Primitive display values only. The live proof stays in Search memory."""
+        st = _urmcp_state()
+        line, provider = _urmcp_route_line(st, key), _urm_dialogue_route()
+        if line is None or provider is None:
+            return None
+        neutral = (u"Route unknown", "plain", None, False)
+        if renpy.predicting():
+            return neutral
+        origin = provider.origin()
+        if origin is None:
+            _urmcp_route_clear(st)
+            return neutral
+        request = (key, line, origin)
+        if st.route_request != request:
+            _urmcp_route_read(st, provider, request)
+            return neutral
+        answer = st.route_answer
+        if answer is None or not provider.holds(answer):
+            return neutral
+        if answer.status == "reachable":
+            caption = answer.choice[1].replace(u"{", u"{{") if answer.choice is not None else None
+            return (u"Reachable from here", "gain", caption, provider.showable(answer))
+        if answer.status == "blocked":
+            return (u"Blocked from here", "loss", None, False)
+        return neutral
+
+    def urmcp_show_route(key):
+        st = _urmcp_state()
+        provider, line = _urm_dialogue_route(), _urmcp_route_line(st, key)
+        request, answer = st.route_request, st.route_answer
+        if (provider is not None and line is not None and request is not None
+                and request[:2] == (key, line) and answer is not None):
+            provider.show(answer)
 
     def urmcp_replay_offer(key):
         """Capture a replay for the statement behind the selected result."""

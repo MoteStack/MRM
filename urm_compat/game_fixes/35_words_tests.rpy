@@ -557,48 +557,64 @@
 
     def _urmw_corner_leaf(node):
         if isinstance(node, _urmsg_ast.IfExp):
-            return u"a game check"
+            return (u"a game check",)
         literal, constant = _urmsg_literal(node)
         if literal and isinstance(constant, bool):
-            return u"true" if constant else u"false"
+            return (u"true" if constant else u"false",)
         if isinstance(node, _urmsg_ast.Compare) and len(node.ops) == 1:
             path = _urmsg_name(node.left)
             literal, value = _urmw_scalar_node(node.comparators[0])
             op = _urmsg_kind_of(node.ops[0])
             words = (_URMM_SAY_OP.get(_URMSG_OPS.get(op)) if value is not None or op not in ("Is", "IsNot")
                      else (u"is" if op == "Is" else u"is not"))
-            if path and _urmw_match(path) and literal and words:
-                return u"%s %s %s" % (_urmm_pretty(path), words, _urmw_value_words(value))
-            return u"by chance" if _urmw_corner_chance(node) else u"a game check"
+            if path and literal and words:
+                tail = u" %s %s" % (words, _urmw_value_words(value))
+                raw = _urmm_pretty(path) + tail if _urmw_match(path) else u"a game check"
+                return ((path, tail, raw),)
+            return (u"by chance" if _urmw_corner_chance(node) else u"a game check",)
         text = _urmsg_unparse(node)
         m = _urmw_match(text) if text else None
         if m is None:
-            return u"by chance" if _urmw_corner_chance(node) else u"a game check"
-        return u"%s is %s" % (_urmm_pretty(m.group(2)), u"false" if m.group(1) else u"true")
+            return (u"by chance" if _urmw_corner_chance(node) else u"a game check",)
+        negated = bool(m.group(1))
+        path = _urmsg_name(node.operand if negated else node) or m.group(2)
+        tail = u" is false" if negated else u" is true"
+        return ((path, tail, _urmm_pretty(path) + tail),)
 
     def _urmw_corner_group(node, depth=0):
         if depth > 4:
             return None
         kind = _urmsg_kind_of(node)
+        inner = _urmsg_helper_test(node) if kind == "Call" else None
+        if inner is not None:
+            return _urmw_corner_group(inner, depth)
         if depth == 0 or kind in ("Call", "Compare", "UnaryOp"):
             device = _urmw_device_node(node, nested=bool(depth))
             if device is not None:
-                return device
+                return (device,)
         if kind == "BoolOp":
             if len(node.values) > 16:
                 return None
-            parts = tuple(_urmw_corner_group(part, depth + 1) for part in node.values)
-            if _urm_builtins.any(part is None for part in parts):
-                return None
             joiner = u" and\u00a0" if _urmsg_kind_of(node.op) == "And" else u" or\u00a0"
-            words = joiner.join(parts)
-            return u"(%s)" % words if depth else words
+            words = python_list((u"(",)) if depth else python_list()
+            for i, child in enumerate(node.values):
+                part = _urmw_corner_group(child, depth + 1)
+                if part is None:
+                    return None
+                if i:
+                    words.append(joiner)
+                words.extend(part)
+            if depth:
+                words.append(u")")
+            return tuple(words)
         if (kind == "UnaryOp" and _urmsg_kind_of(node.op) == "Not"
                 and _urmsg_kind_of(node.operand) not in ("Name", "Attribute")):
             part = _urmw_corner_group(node.operand, depth + 1)
-            if part is None or part == u"by chance":
+            if part is None or part == (u"by chance",):
                 return part
-            return u"not\u00a0%s" % part if part.startswith("(") else u"not\u00a0(%s)" % part
+            if isinstance(part[0], _urmsg_texts) and part[0].startswith("("):
+                return (u"not\u00a0",) + part
+            return (u"not\u00a0(",) + part + (u")",)
         return _urmw_corner_leaf(node)
 
     def _urmw_has_location(node):
@@ -608,21 +624,38 @@
                 return True
         return False
 
-    def _urmw_corner_fallback(text, hide_locations=False):
-        """One bounded, grouped summary, even when an operand is opaque."""
-
+    def _urmw_corner_parts(text, hide_locations=False):
+        """Capture literal words and canonical variable operands separately."""
         try:
             node = _urmsg_parse(text, "eval").body
             if hide_locations and _urmw_has_location(node):
-                return u"Check about a script location"
-            words = (_urmw_flag(text) if hide_locations else None) or _urmw_corner_group(node)
+                return (u"Check about a script location",)
+            flag = _urmw_flag(text) if hide_locations else None
+            return (flag,) if flag else _urmw_corner_group(node)
         except Exception:
-            words = None
-        if words is None or len(words) > 144:
+            return None
+
+    def _urmw_corner_words(parts, bound=144, tags=None):
+        """Render a captured condition without reading the game again."""
+        def show(part):
+            if isinstance(part, tuple):
+                path, tail, raw = part
+                tag = _urm_var_tag(path, tags=tags) if tags else None
+                return tag + tail if tag is not None else raw
+            return part
+
+        words = u"".join(show(part) for part in parts) if parts else None
+        if words is None or (bound is not None and len(words) > bound):
             return u"Depends on a game check"
-        if words in (u"by chance", u"a game check") or words.startswith((u"on ", u"not on ")):
+        if words in (u"by chance", u"a game check") or (
+                not isinstance(parts[0], tuple) and words.startswith((u"on ", u"not on "))):
             return words[:1].upper() + words[1:]
         return words
+
+    def _urmw_corner_fallback(text, hide_locations=False, bound=144, tags=None):
+        """Say a grouped test, or use a neutral description. Cards with
+        room to wrap the whole test can pass bound=None."""
+        return _urmw_corner_words(_urmw_corner_parts(text, hide_locations), bound, tags)
 
     def urm_need_chips(cond, holds=None, named=True, joiners=False, with_value=False):
         """A list of (words, tone, key) chips for one plain test or an
@@ -992,17 +1025,15 @@
 
     # Route and notification facts use a snapshot of primitive values. Retain authored effects
     # even when a branch cannot be previewed. Never run the game's Python here.
-    try:
-        _URMN_NUMBERS = (int, long, float)
-    except NameError:
-        _URMN_NUMBERS = (int, float)
-    _URMN_PRIMITIVES = _URMN_NUMBERS + _urmsg_texts + (bool, type(None))
-    _URMN_UNKNOWN = python_object()
+    _URMN_NUMBERS = _URM_TEST_NUMBERS
+    _URMN_UNKNOWN = _URM_TEST_UNKNOWN
+    _urmn_primitive = _urm_test_primitive
+    _urmn_name = _urm_test_name
+    _urmn_read = _urm_test_read
+    _urmn_test = _urm_test_truth
+    _urmn_operand = _urm_test_value
     _URMN_COMPARE = {"Eq": u"=", "NotEq": u"\u2260", "Lt": u"<", "LtE": u"\u2264",
                      "Gt": u">", "GtE": u"\u2265", "Is": u"is", "IsNot": u"is not"}
-
-    def _urmn_primitive(value):
-        return value if type(value) in _URMN_PRIMITIVES else _URMN_UNKNOWN
 
     def _urmn_value_words(value):
         if value is None:
@@ -1026,84 +1057,9 @@
         return tuple((role, words, (operand, source) if role == "variable" and operand else operand)
                      for role, words, operand in tokens)
 
-    def _urmn_name(node):
-        if isinstance(node, _urm_ast.Name):
-            return _urmsg_name(node)
-        if isinstance(node, _urm_ast.Attribute) and isinstance(node.value, _urm_ast.Name):
-            if node.value.id == "store":
-                return node.attr
-        return None
-
-    def _urmn_read(name, snapshot):
-        if name is None:
-            return _URMN_UNKNOWN
-        if name in snapshot:
-            return snapshot[name]
-        if None in snapshot:
-            return _URMN_UNKNOWN
-        return _urmn_primitive(vars(renpy.store).get(name, _URMN_UNKNOWN))
-
     def _urmn_forget_snapshot(snapshot):
         snapshot.clear()
         snapshot[None] = _URMN_UNKNOWN
-
-    def _urmn_test(node, snapshot):
-        # Short circuit even for unsupported expressions: an earlier operand
-        # might change the store if played by the engine.
-        value = _urmn_operand(node, snapshot)
-        return None if value is _URMN_UNKNOWN else bool(value)
-
-    def _urmn_operand(node, snapshot):
-        known, value = _urmsg_literal(node)
-        if known:
-            return _urmn_primitive(value)
-        name = _urmn_name(node)
-        if name is not None:
-            return _urmn_read(name, snapshot)
-        try:
-            if isinstance(node, _urm_ast.BoolOp):
-                conjunction = isinstance(node.op, _urm_ast.And)
-                for child in node.values:
-                    value = _urmn_operand(child, snapshot)
-                    if value is _URMN_UNKNOWN or bool(value) != conjunction:
-                        return value
-                return value
-            if isinstance(node, _urm_ast.UnaryOp):
-                value = _urmn_operand(node.operand, snapshot)
-                if value is _URMN_UNKNOWN:
-                    return value
-                if isinstance(node.op, _urm_ast.Not):
-                    return not value
-                if type(value) in _URMN_NUMBERS:
-                    if isinstance(node.op, _urm_ast.USub):
-                        return -value
-                    if isinstance(node.op, _urm_ast.UAdd):
-                        return value
-            if isinstance(node, _urm_ast.Compare):
-                current = _urmn_operand(node.left, snapshot)
-                for op, next_node in zip(node.ops, node.comparators):
-                    other = _urmn_operand(next_node, snapshot)
-                    compare = _URMP_CMP.get(type(op))
-                    if compare is None or current is _URMN_UNKNOWN or other is _URMN_UNKNOWN:
-                        return _URMN_UNKNOWN
-                    if not compare(current, other):
-                        return False
-                    current = other
-                return True
-            if isinstance(node, _urm_ast.IfExp):
-                cond = _urmn_test(node.test, snapshot)
-                if cond is not None:
-                    return _urmn_operand(node.body if cond else node.orelse, snapshot)
-            if isinstance(node, _urm_ast.BinOp):
-                left = _urmn_operand(node.left, snapshot)
-                right = _urmn_operand(node.right, snapshot)
-                op = type(node.op)
-                if type(left) in _URMN_NUMBERS and type(right) in _URMN_NUMBERS and op in (
-                        _urm_ast.Add, _urm_ast.Sub, _urm_ast.Mult, _urm_ast.FloorDiv):
-                    return _urmn_primitive(_URMP_BIN[op](left, right))
-        except (ArithmeticError, TypeError, ValueError):
-            return _URMN_UNKNOWN
-        return _URMN_UNKNOWN
 
     def _urmn_operand_tokens(node, snapshot):
         name = _urmn_name(node)
@@ -1144,13 +1100,25 @@
             return [_urmn_token("operator", u"(")] + tokens + [_urmn_token("operator", u")")]
         return tokens
 
+    def _urmn_rule_node(node):
+        """Fold pairs of NOT before the parent decides how to group its rule."""
+        node = _urm_test_inline(node)
+        while isinstance(node, _urm_ast.UnaryOp) and isinstance(node.op, _urm_ast.Not):
+            inner = _urm_test_inline(node.operand)
+            if not (isinstance(inner, _urm_ast.UnaryOp) and isinstance(inner.op, _urm_ast.Not)):
+                break
+            node = _urm_test_inline(inner.operand)
+        return node
+
     def _urmn_rule(node, snapshot, prefix=u"", authored=False):
         """Logical groups retain parentheses, including unlike nested joins."""
+        node = _urmn_rule_node(node)
         if isinstance(node, _urm_ast.BoolOp):
             join = u"AND" if isinstance(node.op, _urm_ast.And) else u"OR"
             out = python_list()
             for pos, part in enumerate(node.values):
                 lead = join if pos else prefix
+                part = _urmn_rule_node(part)
                 nested = isinstance(part, _urm_ast.BoolOp)
                 if nested:
                     lead = (lead + u" (").lstrip()
@@ -1163,11 +1131,12 @@
             return out
         if isinstance(node, _urm_ast.UnaryOp) and isinstance(node.op, _urm_ast.Not):
             lead = (prefix + u" NOT").lstrip()
-            if isinstance(node.operand, _urm_ast.BoolOp) or (authored and isinstance(
-                    node.operand, (_urm_ast.Compare, _urm_ast.UnaryOp))):
-                child = _urmn_rule(node.operand, snapshot, lead + u" (", authored)
+            operand_node = _urmn_rule_node(node.operand)
+            if isinstance(operand_node, _urm_ast.BoolOp) or (authored and isinstance(
+                    operand_node, (_urm_ast.Compare, _urm_ast.UnaryOp))):
+                child = _urmn_rule(operand_node, snapshot, lead + u" (", authored)
                 return child + [_urmn_token("operator", u")")] if child is not None else None
-            return _urmn_rule(node.operand, snapshot, lead, authored)
+            return _urmn_rule(operand_node, snapshot, lead, authored)
 
         operand = _urmn_requirement_operand if authored else _urmn_operand_tokens
         out = python_list([_urmn_token("operator", prefix)]) if prefix else python_list()
@@ -1198,63 +1167,9 @@
             tokens = operand(node, snapshot)
         return out + tokens if tokens else None
 
-    def _urmn_same_code(a, b):
-        return _urm_builtins.all(getattr(a, field) == getattr(b, field)
-                   for field in ("co_code", "co_names", "co_consts", "co_varnames",
-                                 "co_freevars", "co_cellvars", "co_argcount"))
-
-    def _urmn_helper_source(fn):
-        """Reconcile the direct live function with a unique authored block.
-        A nearest-name or basename match alone does not establish a return."""
-        code = fn.__code__
-        sources = _urmsg_defs().get(_urmsg_file(code.co_filename), ())
-        found = None
-        for line, source in sources:
-            if not line <= code.co_firstlineno < line + source.count(u"\n") + 1:
-                continue
-            tree = _urmsg_tree(source)
-            if tree is None:
-                continue
-            for stmt in tree.body:
-                if not isinstance(stmt, _urm_ast.FunctionDef) or stmt.name != code.co_name:
-                    continue
-                if line + stmt.lineno - 1 != code.co_firstlineno or stmt.decorator_list:
-                    continue
-                try:
-                    compiled = renpy.python.py_compile(source, "exec", code.co_filename, line, cache=False)
-                except Exception:
-                    continue
-                if _urm_builtins.any(type(inner) is type(code) and inner.co_name == stmt.name and
-                       _urmn_same_code(inner, code) for inner in compiled.co_consts):
-                    if found is not None:
-                        return None
-                    found = stmt
-        return found
-
-    def _urmn_bound_function(node):
-        """The currently bound, direct zero-argument game function."""
-        if not isinstance(node, _urm_ast.Call) or not isinstance(node.func, _urm_ast.Name):
-            return None
-        if node.args or node.keywords or getattr(node, "starargs", None) or getattr(node, "kwargs", None):
-            return None
-        bindings = vars(renpy.store)
-        fn = bindings.get(node.func.id)
-        if type(fn) is not _urmsg_types.FunctionType or _urmsg_game_fn(fn) is not fn:
-            return None
-        if (fn.__globals__ is not bindings or fn.__closure__ or
-                "__wrapped__" in fn.__dict__ or fn.__name__ != node.func.id
-                or fn.__code__.co_argcount or getattr(fn.__code__, "co_kwonlyargcount", 0)):
-            return None
-        return fn
-
-    def _urmn_bound_body(node):
-        fn = _urmn_bound_function(node)
-        found = _urmn_helper_source(fn) if fn is not None else None
-        return found.body if found is not None else None
-
     def _urmn_call(node, snapshot):
         """The literal return and proved mutations of a straight-line helper."""
-        body = _urmn_bound_body(node)
+        body = _urmsg_bound_body(node)
         if not body or len(body) > 20 or not isinstance(body[-1], _urm_ast.Return):
             return _URMN_UNKNOWN, ()
         known, value = _urmsg_literal(body[-1].value)
@@ -1311,3 +1226,149 @@
             out.append(_urmn_token("set", _urmn_value_words(value)))
         return ("effect", tuple(out))
 
+
+
+    # The native lifetime key is (menu location, original caption). Only
+    # identical original captions in one menu need a separate arm receipt.
+    _URMN_SEEN_SUFFIX = u" (Seen)"
+    _URMN_SEEN_ARMS = "_urm_seen_arms"
+
+    def _urmn_seen_merge(old, new, current):
+        return python_set(old or ()).union(new or (), current or ())
+
+    def _urmn_seen_caption(caption):
+        return (type(caption) in _urmsg_texts and caption.strip()
+                and len(caption) <= 248 and not _urm_builtins.any(c in caption for c in u"[{\n\r"))
+
+    def _urmn_seen_scope(menu, live=None):
+        if (type(menu) is not renpy.ast.Menu or config.say_menu_text_filter
+                or len(menu.items) > 64 or renpy.exports.menu is not _URMN_NATIVE_MENU
+                or renpy.display_menu is not _URMN_NATIVE_DISPLAY_MENU):
+            return None
+        spec = _urmn_presenter(menu)
+        if spec is None:
+            return None
+        name, excluded = spec
+        active = renpy.get_screen(name, layer=config.choice_layer)
+        if (type(active) is not renpy.display.screen.ScreenDisplayable or (live is not None and live is not active)
+                or not active.transient or active.screen is not renpy.display.screen.get_screen_variant(name)):
+            return None
+        entries = active.scope.get("items") or (active.scope.get("_kwargs") or python_dict()).get("items", ())
+        return active, excluded, entries
+
+    def _urmn_seen_actions(menu, scope):
+        _live, excluded, entries = scope
+        actions = python_dict()
+        for item in entries:
+            if type(item) is not renpy.exports.MenuEntry:
+                return python_dict()
+            action = item.action
+            if action is None:
+                continue
+            if (type(action) is not renpy.ui.ChoiceReturn or action.location != menu.name
+                    or type(action.value) is not type(0) or not 0 <= action.value < len(menu.items)
+                    or item.caption != action.label or action.label != menu.items[action.value][0]
+                    or not menu.items[action.value][2] or action.value in actions):
+                return python_dict()
+            if (item.caption not in excluded and _urmn_seen_caption(item.caption)
+                    and _urmn_seen_caption(renpy.translation.translate_string(item.caption))):
+                actions[action.value] = action
+        return actions
+
+    def _urmn_seen_repeated(menu):
+        counts = python_dict()
+        for caption, _test, block in menu.items:
+            if block and _urmn_seen_caption(caption):
+                counts[caption] = counts.get(caption, 0) + 1
+        return counts
+
+    def _urmn_seen_key(menu, at):
+        caption, _test, block = menu.items[at]
+        return (menu.name, at, caption, block[0].name)
+
+    def _urmn_seen_matching(menu, actions):
+        counts = _urmn_seen_repeated(menu)
+        persistent = renpy.game.persistent
+        native = persistent._chosen or ()
+        exact = getattr(persistent, _URMN_SEEN_ARMS, None) or ()
+        return python_dict((at, action) for at, action in actions.items()
+                           if (_urmn_seen_key(menu, at) in exact if counts[action.label] > 1
+                               else (menu.name, action.label) in native))
+
+    def _urmn_seen_previous(menu):
+        scope = _urmn_seen_scope(menu)
+        if scope is None:
+            return ()
+        return _urmn_seen_matching(menu, _urmn_seen_actions(menu, scope))
+
+    def _urmn_seen_pending(menu, selected):
+        if (not selected.sensitive or not _urmn_seen_caption(selected.label) or len(menu.items) > 64
+                or _urmn_seen_repeated(menu).get(selected.label, 0) <= 1):
+            return None
+        scope = _urmn_seen_scope(menu)
+        if scope is None:
+            return None
+        actions = _urmn_seen_actions(menu, scope)
+        return selected.value if actions.get(selected.value) is selected else None
+
+    def _urmn_seen_record(menu, selected, target):
+        if selected is None or target is not menu.items[selected][2][0]:
+            return
+        key = _urmn_seen_key(menu, selected)
+        persistent = renpy.game.persistent
+        found = getattr(persistent, _URMN_SEEN_ARMS, None)
+        if not found or key not in found:
+            setattr(persistent, _URMN_SEEN_ARMS, python_set(found or ()).union((key,)))
+
+    def _urmn_seen_render_words(caption, native):
+        paint = getattr(caption, "_urmn_seen_caption", None)
+        return paint[1] if paint and paint[0] == native else native
+
+    def _urmn_seen_screen(previous):
+        def update(live):
+            child = live.child
+            result = previous(live)
+            if (not live.transient or live.layer != config.choice_layer or live.child is None
+                    or live.child is child or not renpy.game.contexts):
+                return result
+            node = renpy.game.script.namemap.get(renpy.game.context().current)
+            scope = _urmn_seen_scope(node, live)
+            if scope is None:
+                return result
+            matches = _urmn_seen_matching(node, _urmn_seen_actions(node, scope))
+            def decorate(widget):
+                if type(widget) is not renpy.display.behavior.Button:
+                    return
+                action = widget.action
+                if type(action) is not renpy.ui.ChoiceReturn:
+                    return
+                caption = vars(widget).get("child")
+                if type(caption) is not renpy.text.text.Text or len(caption.text) != 1:
+                    return
+                old = caption.text[0]
+                stamp = getattr(caption, "_urmn_seen_caption", (None, None))
+                seen = matches.get(action.value) is action
+                if stamp[1] == old:
+                    if seen:
+                        return
+                    words = stamp[0]
+                    del caption._urmn_seen_caption
+                elif seen and _urmn_seen_caption(old):
+                    words = old + _URMN_SEEN_SUFFIX
+                    caption._urmn_seen_caption = (old, words)
+                else:
+                    return
+                caption.text = python_list((words,))
+                caption.dirty = True
+                renpy.display.render.invalidate(caption)
+
+            live.child.visit_all(decorate)
+            return result
+        return update
+
+    def _urmn_seen_install():
+        # The choice update follows name replacement, so the fixed suffix
+        # itself never passes through the character-name replacer.
+        renpy.register_persistent(_URMN_SEEN_ARMS, _urmn_seen_merge)
+        cls = renpy.display.screen.ScreenDisplayable
+        cls.update = _urmn_seen_screen(cls.update)

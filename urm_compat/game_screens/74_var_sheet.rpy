@@ -25,33 +25,45 @@ screen urmi_sheet_at(name, off=None, beside=None, source=None):
     modal True
     zorder 1060
     if _urm_in_game():
-        key 'mouseup_3' action If(urmi_box_open(name), Function(urmi_box_close, name), Function(renpy.hide_screen, 'urmi_sheet_at', layer=_urmi_layer))
-        use urmk_backdrop(If(urmi_box_open(name), Function(urmi_box_close, name), Function(renpy.hide_screen, 'urmi_sheet_at', layer=_urmi_layer)))
+        key 'mouseup_3' action urmi_sheet_back(name, Function(renpy.hide_screen, 'urmi_sheet_at', layer=_urmi_layer))
+        use urmk_backdrop(urmi_sheet_back(name, Function(renpy.hide_screen, 'urmi_sheet_at', layer=_urmi_layer)))
         use urmi_sheet_shown(name, Function(renpy.hide_screen, 'urmi_sheet_at', layer=_urmi_layer), False, off, beside, source)
 
 screen urmi_sheet_shown(name, close, flag, off=None, beside=None, source=None):
+    on 'show' action [Function(urmi_sheet_reset, name), If(not flag, Function(urmi_history_watch, name), NullAction())]
+    if not flag and urmi_ui(('history', name)):
+        use urmi_sheet_history(name, close, off)
+    else:
+        use urmi_sheet_main(name, close, flag, off, source)
+
+screen urmi_sheet_main(name, close, flag, off=None, source=None):
     $ _urmsKind = urmi_kind(name, flag)
     $ _urmsPage = urmi_page(name, source, windowed=True)
     $ _urmsTip = GetTooltip()
-    $ _urmsTitle = urmi_sheet_title(name)
+    $ _urmsTag = None if flag else _urm_var_tag(name)
+    $ _urmsTagEditing = not flag and urmi_tag_open(name)
+    $ _urmsTitle = _urmsTag if _urmsTag is not None else urmi_sheet_title(name)
+    $ _urmsMeasuredTitle = _urmsTitle.replace(u'{', u'{{')
+    $ _urmsSubtitle = name.replace(u'{', u'{{') if _urmsTag or _urmsTagEditing else None
+    $ _urmsTitleHeight = urmk_px((URMK_TEXT['l'][1] + URMK_TEXT['s'][1]) * urmk_look.text) if _urmsTag or _urmsTagEditing else 0
     $ _urmsRoom = urmi_sheet_room()
-    $ _urmsHead, _urmsCompact, _urmsTitleRoom, _urmsBar = urmi_sheet_header(_urmsTitle, _urmsPage is not None, _urmsRoom)
-    $ _urmsGrip = urmi_sheet_grip(_urmsTitle, _urmsTitleRoom, _urmsPage is not None)
+    $ _urmsHead, _urmsCompact, _urmsTitleRoom, _urmsBar = urmi_sheet_header(_urmsMeasuredTitle, _urmsPage is not None, _urmsRoom, _urmsTitleHeight, not flag, _urmsSubtitle)
+    $ _urmsGrip = urmi_sheet_grip(_urmsMeasuredTitle, _urmsTitleRoom, _urmsPage is not None)
     $ _urmsBelow = _urmsBar + urmk_px(32)
     $ _urmsActions = _urmsPage is None and not urmi_box_open(name) and urmi_preview(name) is not _URMP_UNK
 
-    key 'K_ESCAPE' action If(urmi_box_open(name), Function(urmi_box_close, name), close)
-    if urmi_box_open(name):
+    key 'K_ESCAPE' action urmi_sheet_back(name, close)
+    if urmi_box_open(name) or _urmsTagEditing:
         for _urmsKey index _urmsKey in URMI_BOX_KEYS:
             key _urmsKey action NullAction()
-    on 'show' action Function(urmi_sheet_reset, name)
 
     drag:
         at urmi_sheet_anchor(name, off)
-        draggable True
+        draggable (not _urmsTagEditing)
         droppable False
         drag_raise False
         drag_handle _urmsGrip
+        clicked (Function(urmi_tag_start, name) if not flag and not _urmsTagEditing else None)
         dragged urmi_sheet_dropped(name)
         fixed:
             fit_first True
@@ -59,13 +71,13 @@ screen urmi_sheet_shown(name, close, flag, off=None, beside=None, source=None):
             button:
                 style 'urmk_button'
                 key_events True
-                focus_mask urmi_sheet_cover(_urmsGrip)
+                focus_mask (None if _urmsTagEditing else urmi_sheet_cover(_urmsGrip))
                 action NullAction()
                 use urmk_window('window', xa=0.0, ya=0.0, x=0, y=0, pad=(URMI_SHEET_EDGE, URMI_SHEET_EDGE)):
                     side ('t c b' if _urmsActions else 't c'):
                         spacing urmk_px(16)
                         xmaximum _urmsRoom
-                        use urmi_title_bar(name, close, flag, _urmsPage is not None, _urmsTitle, _urmsCompact, _urmsTitleRoom)
+                        use urmi_title_bar(name, close, flag, _urmsPage is not None, _urmsTitle, _urmsTag is not None, _urmsTagEditing, _urmsCompact, _urmsTitleRoom, _urmsBar)
                         viewport:
                             mousewheel True
                             yadjustment urmi_sheet_adjustment(name, _urmsPage is not None)
@@ -106,27 +118,34 @@ screen urmi_icon(icon, tip, action, on=False, live=True, lit='accent-ink'):
 
 # The title bar: the name said plainly; Remember, Freeze, Alert, Ignore,
 # More, close (the user's order). On a rung's page, a back arrow first.
-screen urmi_title_bar(name, close, flag, page, title, compact, room):
+screen urmi_title_bar(name, close, flag, page, title, tagged, editing, compact, room, height):
     if compact:
         vbox:
             spacing urmk_px(8)
-            use urmi_title(name, page, title, room)
+            use urmi_title(name, page, title, tagged, editing, room)
             use urmi_title_buttons(name, close, flag, compact)
     else:
         side 'c r':
             xfill True
             spacing urmk_px(8)
-            ysize urmk_px(48)
-            use urmi_title(name, page, title, room)
+            yminimum height
+            use urmi_title(name, page, title, tagged, editing, room)
             use urmi_title_buttons(name, close, flag, compact)
 
-screen urmi_title(name, page, title, room):
+screen urmi_title(name, page, title, tagged, editing, room):
     hbox:
         yalign 0.5
         spacing urmk_px(8)
         if page:
             use urmi_icon(u'\ue5c4', u'Back', Function(urmi_open_page, name, None))
-        add urmk_word(urmi_fit_line(title, room, 'urmk_l'), style='urmk_l', font=URMK_FONTS['medium'], yalign=0.5)
+        vbox:
+            xmaximum room
+            if editing:
+                input value urmi_tag_box(name) length (_URM_VAR_TAG_LIMIT * 2) copypaste True style 'urmk_l' font URMK_FONTS['medium'] color urmk_colour('sheet-tag')
+            else:
+                add urmk_word(urmi_fit_line(title, room, 'urmk_l', literal=True), style='urmk_l', font=URMK_FONTS['medium'], color=urmk_colour('sheet-tag' if tagged else 'ink'), underline=tagged)
+            if tagged or editing:
+                add urmk_word(urmi_fit_line(name, room, 'urmk_s', literal=True), style='urmk_s', color=urmk_colour('ink-muted'))
 
 screen urmi_title_buttons(name, close, flag, compact):
     $ _urmsRem, _urmsIgn = urmi_lists(name, flag)
@@ -146,7 +165,82 @@ screen urmi_title_buttons(name, close, flag, compact):
         else:
             use urmi_icon(u'\ue14b', (u'Stop ignoring' if _urmsIgn else u'Ignore on the corner card'), Function(urmi_ignore, name), _urmsIgn)
         use urmi_icon(u'\ue5d3', u'More', Function(urmi_ui_toggle, ('more', name)), urmi_ui(('more', name)))
-        use urmi_icon(u'\ue5cd', u'Close', close)
+        if flag:
+            use urmi_icon(u'\ue5cd', u'Close', close)
+        else:
+            hbox:
+                spacing urmk_px(4)
+                use urmk_button(u'History', Function(urmi_history_open, name), 'quiet', 'small')
+                use urmi_icon(u'\ue5cd', u'Close', close)
+
+screen urmi_sheet_history(name, close, off=None):
+    $ _urmsRoom = urmi_sheet_room()
+    $ _urmsTitle = (_urm_var_tag(name) or urmi_sheet_title(name)) + u' history'
+    $ _urmsTitle = urmi_fit_line(_urmsTitle, _urmsRoom - urmk_px(104), 'urmk_l', literal=True)
+    $ _urmsRows = urmi_history_rows(name)
+    $ _urmsBack = Function(urmi_history_open, name, False)
+    $ _urmsGrip = urmi_sheet_grip(_urmsTitle, _urmsRoom, True)
+    key 'K_ESCAPE' action _urmsBack
+    drag:
+        at urmi_sheet_anchor(name, off, owns_body=True)
+        draggable True
+        droppable False
+        drag_raise False
+        drag_handle _urmsGrip
+        dragged urmi_sheet_dropped(name)
+        use urmk_window('window', xa=0.0, ya=0.0, x=0, y=0, pad=(URMI_SHEET_EDGE, URMI_SHEET_EDGE)):
+            vbox:
+                xsize _urmsRoom
+                spacing urmk_px(12)
+                side 'c r':
+                    xfill True
+                    hbox:
+                        spacing urmk_px(8)
+                        use urmi_icon(u'\ue5c4', u'Back', _urmsBack)
+                        add urmk_word(_urmsTitle, style='urmk_l', yalign=0.5)
+                    use urmi_icon(u'\ue5cd', u'Close', close)
+                viewport:
+                    mousewheel True
+                    yfill False
+                    ymaximum max(1, config.screen_height - urmk_px(124))
+                    vbox:
+                        xfill True
+                        spacing urmk_px(10)
+                        if not _urmsRows:
+                            add urmk_word(u'No changes recorded yet', style='urmk_m', color=urmk_colour('ink-muted'))
+                        for _urmsRow index _urmsRow[0] in _urmsRows:
+                            $ _urmsId, _urmsBefore, _urmsAfter, _urmsMoment, _urmsCause = _urmsRow
+                            use urmk_divider(x=0, y=0)
+                            use urmi_history_row(_urmsRoom, _urmsBefore, _urmsAfter, _urmsMoment, _urmsCause)
+
+screen urmi_history_row(room, before, after, moment, cause):
+    $ _urmsBefore = urmi_history_value(before)
+    $ _urmsAfter = urmi_history_value(after)
+    $ _urmsTone = urmi_history_tone(before, after)
+    $ _urmsInk = urmk_tone_ink(_urmsTone) if _urmsTone != 'ink' else urmk_colour('ink')
+    $ _urmsValueWidth = urmk_text_width(_urmsBefore, 'urmk_m_medium') + urmk_text_width(_urmsAfter, 'urmk_m_medium') + urmk_px(30)
+    $ _urmsMoment = moment.replace(u'{', u'{{')
+    vbox:
+        spacing urmk_px(4)
+        if _urmsValueWidth * 2 > room:
+            add urmk_word(_urmsMoment, style='urmk_s', xmaximum=room, color=urmk_colour('ink-muted'))
+            use urmi_history_values(room, _urmsBefore, _urmsAfter, _urmsInk)
+        else:
+            side 'c r':
+                spacing urmk_px(12)
+                xfill True
+                add urmk_word(_urmsMoment, style='urmk_s', xmaximum=max(1, room - _urmsValueWidth - urmk_px(12)), color=urmk_colour('ink-muted'))
+                use urmi_history_values(room, _urmsBefore, _urmsAfter, _urmsInk)
+        if cause:
+            add urmk_word(cause, style='urmk_s', color=urmk_colour('ink-muted'))
+
+screen urmi_history_values(room, before, after, ink):
+    $ _urmsHalf = max(1, (room - urmk_px(30)) // 2)
+    hbox:
+        spacing urmk_px(4)
+        add urmk_word(before, style='urmk_m_medium', xmaximum=_urmsHalf, color=ink, yalign=0.5)
+        add urmk_word(u'\ue5c8', style='urmk_icon', color=ink, yalign=0.5)
+        add urmk_word(after, style='urmk_m_medium', xmaximum=_urmsHalf, color=ink, yalign=0.5)
 
 # More: Copy the name; on a rung's page Code and Replay when available;
 # Delete, asked again first.
@@ -381,12 +475,16 @@ screen urmi_box(name, kind, room, ready=True):
 # The ladder (a number): the track, the stretch from the value now to the
 # one looked at, a row at each value that means something (a rung: its
 # number, a diamond for places still ahead in the colour of its reach, its
-# words; you; the two ends), and the knob. The bar under it takes the drag
-# and the clicks; a row's click looks at its value, its arrow opens the
-# rung's story line.
+# words; you; the two ends), and the knob. The rail sets a value on release.
+# Clicking a row sets its value; its arrow opens the rung's story line.
 screen urmi_ladder(name, ladder, room):
     $ _urmsH, _urmsRows, _urmsTrack, _urmsKnob, _urmsRail = ladder
     $ _urmsK = urmk_px(URMK_SHEET_LADDER[0])
+    $ _urmsKnobInner = _urmsK - urmk_px(12)
+    $ _urmsKnobInset = (_urmsK - _urmsKnobInner) // 2
+    $ _urmsHalo = urmk_pill(urmi_halo(), _urmsK // 2)
+    $ _urmsDot = Fixed(urmk_pill(urmk_colour('accent'), _urmsKnobInner // 2), xysize=(_urmsKnobInner, _urmsKnobInner))
+    $ _urmsThumb = Composite((_urmsK, _urmsK), (0, 0), _urmsHalo, (_urmsKnobInset, _urmsKnobInset), _urmsDot)
     $ _urmsWidth = room if urmi_preview(name) is not _URMP_UNK else min(room, urmi_ladder_width(_urmsRows))
     fixed:
         xsize _urmsWidth
@@ -419,7 +517,7 @@ screen urmi_ladder(name, ladder, room):
                 xsize (_urmsWidth - _urmsK - urmk_px(8))
                 ysize urmk_px(40)
                 xpadding urmk_px(8)
-                action Function(urmi_preview_set, name, _urmsV)
+                action Function(urmi_set_ladder, name, _urmsV)
                 fixed:
                     xfill True
                     yfill True
@@ -442,11 +540,11 @@ screen urmi_ladder(name, ladder, room):
                             action Function(urmi_open_page, name, _urmsR)
                             add urmk_word(u'\ue5cc', style='urmk_icon', color=urmk_colour('ink-muted'), hover_color=urmk_colour('ink'))
         vbar:
-            value urmi_knob(name, _urmsRail)
+            adjustment urmi_knob(name, _urmsRail)
             xpos 0
             ypos 0
             xysize (_urmsK, _urmsH)
-            thumb Null(_urmsK, _urmsK)
+            thumb _urmsThumb
             thumb_shadow None
             top_bar Null()
             bottom_bar Null()
@@ -455,17 +553,6 @@ screen urmi_ladder(name, ladder, room):
             bottom_gutter 0
             bar_invert False
             unscrollable None
-        frame:
-            style 'urmk_frame'
-            background urmk_pill(urmi_halo(), _urmsK // 2)
-            xpos 0
-            ypos (_urmsKnob[0] - _urmsK // 2)
-            xysize (_urmsK, _urmsK)
-            frame:
-                style 'urmk_frame'
-                background urmk_pill(urmk_colour('accent'), (_urmsK - urmk_px(12)) // 2)
-                align (0.5, 0.5)
-                xysize (_urmsK - urmk_px(12), _urmsK - urmk_px(12))
 
 # A rung's story line: who gives the value, you, the check (layout C).
 screen urmi_rung_page(name, page):
