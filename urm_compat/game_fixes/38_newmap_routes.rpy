@@ -3,6 +3,7 @@
 init 999 python:
 
     from collections import namedtuple as _urmnm_namedtuple
+    import renpy as _urmnm_route_engine
 
     _URMNM_ROUTE_ENDS = ("Menu", "Return", "Call", "While", "UserStatement")
     _URMNM_ROUTE_QUIET = ("Label", "Pass", "EndTranslate", "Scene", "Show", "Hide",
@@ -91,12 +92,121 @@ init 999 python:
     def _urmnm_route_local(node):
         return _urmn_local_next(node) if type(node).__name__ in ("Translate", "TranslateSay") else node
 
+    def _urmnm_route_wait_export(module, name):
+        engine = _urmnm_route_engine
+        if module is not engine and module is not engine.exports:
+            return False
+        function = vars(module).get(name)
+        if type(function) is not _urmsg_types.FunctionType:
+            return False
+        code = function.__code__
+        source = u"/" + _urmsg_file(code.co_filename)
+        return code.co_name == name and source.endswith((
+            "/renpy/exports.py", "/renpy/exports/statementexports.py"))
+
+    def _urmnm_route_stock_modes():
+        for action in _urmnm_route_engine.config.mode_callbacks:
+            if type(action) is not _urmsg_types.FunctionType:
+                return False
+            code = action.__code__
+            if (code.co_name != "_nvl_adv_callback"
+                    or _urmsg_file(code.co_filename) != "renpy/common/00nvl_mode.rpy"):
+                return False
+        return True
+
+    def _urmnm_route_stock_with_callback():
+        callback = _urmnm_route_engine.config.with_callback
+        return callback is None or (type(callback) is _urmsg_types.FunctionType
+                                    and callback is vars(store).get("_default_with_callback")
+                                    and _urmsg_file(callback.__code__.co_filename) == "renpy/common/00obsolete.rpy"
+                                    and vars(store).get("_window_during_transitions") is False)
+
+    def _urmnm_route_direct_pause(module):
+        # A direct pause can still call do_with(None, None) on completion.
+        return (_urmnm_route_wait_export(module, "pause") and _urmnm_route_stock_modes()
+                and (_urmnm_route_engine.config.implicit_with_none is False or _urmnm_route_stock_with_callback()))
+
+    def _urmnm_route_pause_delay(tree):
+        known, delay = _urmsg_literal(tree)
+        return known and (delay is None or type(delay) in (int, float) and 0 <= delay < float("inf"))
+
+    def _urmnm_route_python_pause(node):
+        if node.hide or node.store != "store":
+            return False
+        tree = _urmsg_tree(getattr(node.code, "source", u""))
+        if tree is None or len(tree.body) != 1 or not isinstance(tree.body[0], _urm_ast.Expr):
+            return False
+        call = tree.body[0].value
+        if not isinstance(call, _urm_ast.Call):
+            return False
+        fn = call.func
+        if (not isinstance(fn, _urm_ast.Attribute) or fn.attr != "pause"
+                or not isinstance(fn.value, _urm_ast.Name) or fn.value.id != "renpy"
+                or getattr(call, "starargs", None) or getattr(call, "kwargs", None)):
+            return False
+        args = call.args
+        if call.keywords:
+            if args or len(call.keywords) != 1 or call.keywords[0].arg != "delay":
+                return False
+            args = (call.keywords[0].value,)
+        if len(args) > 1 or args and not _urmnm_route_pause_delay(args[0]):
+            return False
+        module = vars(_urmnm_route_engine.store).get("renpy")
+        return _urmnm_route_direct_pause(module)
+
+    def _urmnm_route_transition_pause(bindings, module):
+        engine = _urmnm_route_engine
+        transition = bindings.get("Pause")
+        if transition is not engine.defaultstore.Pause or not _urmnm_route_wait_export(module, "with_statement"):
+            return False
+        # Older versions use Curry; later ones use Partial for the same factory.
+        factory = getattr(transition, "func", None) or vars(transition).get("callable")
+        keywords = transition.keywords if hasattr(transition, "keywords") else transition.kwargs
+        return (factory is type(transition) and not keywords
+                and transition.args == (engine.display.transition.NoTransition,)
+                and _urmnm_route_stock_modes() and _urmnm_route_stock_with_callback())
+
+    def _urmnm_route_native_pause(node):
+        parsed = getattr(node, "parsed", None)
+        if not parsed or parsed[0] != ("pause",) or node.code_block or node.subparses:
+            return False
+        entry = _urmnm_route_engine.statements.registry.get(parsed[0])
+        if not entry or entry.get("next") is not None or entry.get("post_execute") is not None:
+            return False
+        execute = entry.get("execute")
+        if (type(execute) is not _urmsg_types.FunctionType or execute.__code__.co_name != "execute_pause"
+                or _urmsg_file(execute.__code__.co_filename) != "renpy/common/000statements.rpy"):
+            return False
+        operands = parsed[1]
+        if not isinstance(operands, _urm_builtins.dict) or len(operands) != 1 or "delay" not in operands:
+            return False
+        engine = _urmnm_route_engine
+        bindings = execute.__globals__
+        module = bindings.get("renpy")
+        delay = operands["delay"]
+        if delay is None:
+            return _urmnm_route_direct_pause(module)
+        if (bindings.get("eval") is not engine.defaultstore.eval or not isinstance(delay, _urmsg_texts)
+                or not _urmnm_route_pause_delay(_urmp_parse(delay))):
+            return False
+        # The first handler always used a transition for a literal delay.
+        # Later handlers use it only when their native config opts in.
+        if "pause_with_transition" in execute.__code__.co_names:
+            if bindings.get("config") is not engine.defaultstore.config:
+                return False
+            use_transition = engine.config.pause_with_transition
+            if use_transition is False:
+                return _urmnm_route_direct_pause(module)
+            if use_transition is not True:
+                return False
+        return _urmnm_route_transition_pause(bindings, module)
+
     def _urmnm_route_next(node, kind):
         if kind in _URMNM_ROUTE_QUIET or isinstance(node, renpy.ast.Say):
             return node.next
-        if kind == "Python" and _urmnm_route_python(node) is not None:
+        if kind == "Python" and (_urmnm_route_python(node) is not None or _urmnm_route_python_pause(node)):
             return node.next
-        if kind == "UserStatement" and _urmsg_sound_cue(node):
+        if kind == "UserStatement" and (_urmsg_sound_cue(node) or _urmnm_route_native_pause(node)):
             return node.next
         return None
 
@@ -292,6 +402,8 @@ init 999 python:
                 statements = _urmnm_route_python(node)
                 if statements is None or not _urm_builtins.all(_urmn_write(stmt, snapshot) for stmt in statements):
                     _urmn_forget_snapshot(snapshot)
+            elif kind == "UserStatement" and _urmnm_route_native_pause(node):
+                _urmn_forget_snapshot(snapshot)
             elif kind == "If" and _urmnm_route_nonsplit(node):
                 _urmn_forget_snapshot(snapshot)
             elif kind in ("Call", "Jump", "Return", "Label") and (
@@ -874,6 +986,10 @@ init 999 python:
                 statements = _urmnm_route_python(node)
                 if statements is None:
                     _urmn_forget_snapshot(snapshot)
+                    if _urmnm_route_python_pause(node):
+                        rows.extend(writes)
+                        del writes[:]
+                        continue
                     break
                 for stmt in statements:
                     written = _urmn_write(stmt, snapshot)
@@ -905,6 +1021,8 @@ init 999 python:
                 _urmn_forget_snapshot(snapshot)
             elif kind == "UserStatement" and _urmsg_sound_cue(node):
                 continue
+            elif kind == "UserStatement" and _urmnm_route_native_pause(node):
+                _urmn_forget_snapshot(snapshot)
             elif kind in _URMNM_ROUTE_ENDS or kind == "Jump":
                 break
         rows.extend(writes)
@@ -1408,20 +1526,8 @@ init 999 python:
         if known and value is None:
             return True
         engine = _urmnm_stock_engine
-        cb = getattr(renpy.config, "with_callback", None)
-        if cb is not None:
-            if type(cb) is not type(_urmnm_stock_with):
-                return False
-            code = cb.__code__
-            if (cb is not vars(store).get("_default_with_callback") or code is None
-                    or _urmsg_file(code.co_filename) != "renpy/common/00obsolete.rpy"
-                    or vars(store).get("_window_during_transitions") is not False):
-                return False
-        for action in config.mode_callbacks:
-            code = getattr(action, "__code__", None)
-            if (code is None or code.co_name != "_nvl_adv_callback"
-                    or _urmsg_file(code.co_filename) != "renpy/common/00nvl_mode.rpy"):
-                return False
+        if not _urmnm_route_stock_with_callback() or not _urmnm_route_stock_modes():
+            return False
         wrapper = engine.defaultstore.Dissolve
         if isinstance(expr, _urm_ast.Name):
             transition = None if expr.id in facts else vars(store).get(expr.id)

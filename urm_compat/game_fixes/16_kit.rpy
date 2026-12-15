@@ -12,7 +12,7 @@ init 999 python:
 
     # Shared palette and component accents.
     URMK_COLOURS = python_dict((
-        ("glass", "#dcdfe596"),         # translucent window only
+        ("glass", "#dcdfe5d9"),         # translucent window only
         ("glass-rim", "#ffffffa6"),
         ("surface", "#e6ebf0"),         # opaque supporting surfaces
         ("surface-tint", "#ffffff32"),

@@ -179,8 +179,10 @@ init 1999 python:
 
         glass = _urm_row_view("glass_opacity")
         check("glass has its own bounded slider and inherited default",
-              (glass.percent, glass.value, glass.own) == ((55, 99), 59, False))
+              (glass.percent, glass.value, glass.own) == ((55, 99), 85, False),
+              repr((glass.percent, glass.value, glass.own)))
         original = tuple(renpy.easy.color(urmk_colour("glass")))
+        check("the default glass uses 85 percent fill opacity", original[3] == 217, repr(original))
         _urm_row_pick("glass_opacity", 50)
         _urm_row_pick("glass_opacity", 100, True)
         own = _urm_row_view("glass_opacity")

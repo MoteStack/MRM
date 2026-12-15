@@ -1491,6 +1491,9 @@ init 999 python:
 
     def urmcp_close():
         st = _urmcp_state()
+        if urmcp_group_state().dialog is not None:
+            urmcp_group_cancel()
+            return
         if st.creating or st.deleting is not None:
             st.creating = False
             st.new_error = None
@@ -1504,6 +1507,7 @@ init 999 python:
             return
         renpy.hide_screen("urmcp_sheet", layer="screens")
         renpy.hide_screen("urmcp_page", layer="screens")
+        urmcp_group_exit()
         _urm_work_cancel("search open")
         _urm_work_cancel("search")
         _urmcp_route_clear(st)
@@ -1657,6 +1661,8 @@ init 999 python:
 
     def urmcp_tab(tab):
         st = _urmcp_state()
+        if tab != "remembered":
+            urmcp_group_exit()
         if tab != "find":
             _urmcp_route_clear(st)
         st.tab = tab
@@ -3176,3 +3182,176 @@ init 999 python:
         if not (st.query or u"").strip():
             return u"Type a name, a value or words of a line."
         return u"Nothing found."
+
+    # Player-defined groups in Remembered.
+
+    _URMCP_GROUPS_SETTING = "urmcRememberedGroups"
+
+    class _URMCPGroups(python_object):
+        def __init__(self):
+            self.active = False
+            self.selected = python_set()
+            self.folded = python_set()
+            self.dialog = None
+            self.target = None
+            self.name = u""
+            self.indexed = None
+            self.owners = python_dict()
+
+    def urmcp_group_state():
+        return _urm_kept("remembered_groups", _URMCPGroups)
+
+    def urmcp_group_selecting():
+        state = urmcp_group_state()
+        return state.active and state.dialog is None
+
+    def urmcp_group_records():
+        return _urm_setting_at(_URMCP_GROUPS_SETTING, False) or ()
+
+    def _urmcp_group_reset(state, active=False):
+        state.active = active
+        state.selected.clear()
+        state.dialog = state.target = None
+        state.name = u""
+
+    def urmcp_group_organize():
+        state = urmcp_group_state()
+        _urmcp_group_reset(state, not state.active)
+        renpy.restart_interaction()
+
+    def urmcp_group_exit():
+        _urmcp_group_reset(urmcp_group_state())
+
+    def urmcp_group_select(path):
+        state = urmcp_group_state()
+        if path in state.selected:
+            state.selected.remove(path)
+        else:
+            state.selected.add(path)
+        renpy.restart_interaction()
+
+    def urmcp_group_fold(name):
+        state = urmcp_group_state()
+        if name in state.folded:
+            state.folded.remove(name)
+        else:
+            state.folded.add(name)
+        renpy.restart_interaction()
+
+    def urmcp_group_sections(rows):
+        """Preserve the status's row order inside every visible group."""
+        records = urmcp_group_records()
+        if not records:
+            return ((None, rows),)
+        state = urmcp_group_state()
+        if state.indexed is not records:
+            state.indexed = records
+            state.owners = python_dict((path, name) for name, members in records for path in members)
+        sections = python_dict()
+        for row in rows:
+            sections.setdefault(state.owners.get(row[0]), python_list()).append(row)
+        shown = python_list((name, sections[name]) for name, _members in records if name in sections)
+        if None in sections:
+            shown.append((None, sections[None]))
+        return shown
+
+    def urmcp_group_cancel():
+        state = urmcp_group_state()
+        state.dialog = state.target = None
+        state.name = u""
+        renpy.restart_interaction()
+
+    def urmcp_group_begin():
+        state = urmcp_group_state()
+        if not urmcp_group_records():
+            urmcp_group_name()
+            return
+        state.dialog = "destination"
+        renpy.restart_interaction()
+
+    def urmcp_group_name(target=None):
+        state = urmcp_group_state()
+        state.dialog = "name"
+        state.target = target
+        state.name = target or u""
+        renpy.restart_interaction()
+
+    def urmcp_group_title():
+        state = urmcp_group_state()
+        name = _urm_var_tag_line(state.name.strip())
+        if not name or _urm_builtins.any(name.lower() == found.lower() and found != state.target
+                                        for found, _members in urmcp_group_records()):
+            return None
+        return name
+
+    def _urmcp_group_save(groups):
+        groups = tuple(groups)
+        urmcp_group_exit()
+        _urm_setting_set(_URMCP_GROUPS_SETTING, groups or None, False)
+
+    def urmcp_group_assign(name):
+        """Move visible paths in one write, leaving their statuses alone."""
+        state = urmcp_group_state()
+        remembered = python_list(path for path, _label, _ignored in _urm_remembered())
+        existing = python_set(remembered)
+        remembered.extend(path for path, _value in _urm_frozen() if path not in existing)
+        chosen = tuple(path for path in remembered if path in state.selected)
+        if not chosen:
+            urmcp_group_cancel()
+            return
+        records = urmcp_group_records()
+        state.folded.discard(name)
+        chosen_keys = python_set(chosen)
+        groups = python_list()
+        placed = False
+        for title, members in records:
+            remaining = tuple(key for key in members if key not in chosen_keys)
+            if title == name:
+                remaining += chosen
+                placed = True
+            if remaining:
+                groups.append((title, remaining))
+        if name is not None and not placed:
+            groups.append((name, chosen))
+        _urmcp_group_save(groups)
+
+    def urmcp_group_commit():
+        state = urmcp_group_state()
+        name = urmcp_group_title()
+        if name is None or state.dialog != "name":
+            return
+        if state.target is None:
+            urmcp_group_assign(name)
+            return
+        if state.target in state.folded:
+            state.folded.remove(state.target)
+            state.folded.add(name)
+        _urmcp_group_save((name if title == state.target else title, members)
+                          for title, members in urmcp_group_records())
+
+    def urmcp_group_reorder(title, delta):
+        groups = python_list(urmcp_group_records())
+        for index, (name, _members) in enumerate(groups):
+            if name == title:
+                other = index + delta
+                if 0 <= other < len(groups):
+                    groups[index], groups[other] = groups[other], groups[index]
+                    _urm_setting_set(_URMCP_GROUPS_SETTING, tuple(groups), False)
+                return
+
+    class _URMCPGroupInput(InputValue):
+        default = True
+        returnable = False
+
+        def get_text(self):
+            return urmcp_group_state().name
+
+        def set_text(self, text):
+            urmcp_group_state().name = _urm_var_tag_line(text)
+            renpy.restart_interaction()
+
+        def enter(self):
+            urmcp_group_commit()
+            raise renpy.IgnoreEvent()
+
+    urmcp_group_input = _URMCPGroupInput()

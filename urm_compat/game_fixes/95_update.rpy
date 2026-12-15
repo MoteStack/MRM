@@ -2,9 +2,10 @@ init 999 python:
 
     # The build copies this version to the first lines of MRM_Install.bat.
     # Keep this in sync with the stable release tag.
-    URMU_VERSION = "1.2.1"
+    URMU_VERSION = "1.2.2"
     _URMU_NOTES = {
-        "1.2.1": ("v1.2.1", 'Save a fork from Choices and see recorded decisions in the save Timeline. Previously picked answers show (Seen), Variable sheets have History, and numbered hotspot pins work with keys 1-9.'),
+        '1.2.2': ('v1.2.2', 'Story line shows choices and their rejoin after verified pauses and marks where a preview stops. Remembered supports collapsible groups per game. MRM glass defaults to 85% opacity.'),
+        '1.2.1': ('v1.2.1', 'Save a fork from Choices and see recorded decisions in the save Timeline. Previously picked answers show (Seen), Variable sheets have History, and numbered hotspot pins work with keys 1-9.'),
         "1.2.0": ("v1.2.0", "Story line remembers your route. Use Previous choice to revisit a fork, "
                    "then Here to return to play. Choices shows requirements, and Take is visible below "
                    "the line count. Includes two MidLifeCrisis crash fixes."),

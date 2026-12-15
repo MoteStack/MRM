@@ -741,8 +741,22 @@ screen urmcp_kept(width):
                     if _urmcpRows:
                         vbox:
                             spacing urmk_px(4)
-                            for _urmcpRow index _urmcpRow[0] in _urmcpRows:
-                                use urmcp_kept_row(_urmcpKey, _urmcpRow, width - urmk_px(4) - urmk_px(40))
+                            for _urmcpName index _urmcpName[0] in urmcp_group_sections(_urmcpRows):
+                                $ _urmcpGroupName, _urmcpGroupRows = _urmcpName
+                                $ _urmcpGroupWidth = width - urmk_px(44)
+                                if _urmcpGroupName is not None:
+                                    use urmcp_group_heading(_urmcpGroupName, len(_urmcpGroupRows), _urmcpGroupWidth)
+                                if _urmcpGroupName is None or _urmcpGroupName not in urmcp_group_state().folded:
+                                    for _urmcpRow index _urmcpRow[0] in _urmcpGroupRows:
+                                        if urmcp_group_selecting():
+                                            use urmcp_group_pick(_urmcpRow, _urmcpGroupWidth)
+                                        elif _urmcpGroupName is None:
+                                            use urmcp_kept_row(_urmcpKey, _urmcpRow, _urmcpGroupWidth)
+                                        else:
+                                            frame:
+                                                style 'urmk_frame'
+                                                left_padding urmk_px(16)
+                                                use urmcp_kept_row(_urmcpKey, _urmcpRow, _urmcpGroupWidth - urmk_px(16))
                     else:
                         add urmk_word((u'Nothing frozen yet: Freeze on a value keeps it where it is.' if _urmcpKey == 'frozen' else (u'Nothing remembered yet: Remember on a value puts it here.' if _urmcpKey == 'watch' else u'Nothing ignored.')), style='urmk_s', color=urmk_colour('ink-faint'))
 
@@ -921,12 +935,20 @@ screen urmcp_page():
                 xpadding urmk_px(40)
                 ypadding urmk_px(32)
                 if urmcp_state_tab() == 'remembered':
-                    vbox:
+                    side ('t c b' if urmcp_group_selecting() else 't c'):
                         spacing urmk_px(24)
-                        vbox:
-                            spacing urmk_px(4)
-                            add urmk_word("Remembered", style='urmk_l')
-                            add urmk_word("Values you keep an eye on.", style='urmk_s', color=urmk_colour('ink-faint'))
+                        xfill True
+                        yfill True
+                        fixed:
+                            ysize urmk_px(68)
+                            vbox:
+                                spacing urmk_px(4)
+                                add urmk_word("Remembered", style='urmk_l')
+                                add urmk_word("Values you keep an eye on.", style='urmk_s', color=urmk_colour('ink-faint'))
+                            if urmcp_group_state().dialog is None:
+                                hbox:
+                                    xalign 1.0
+                                    use urmk_button("Organize", Function(urmcp_group_organize), 'main' if urmcp_group_selecting() else 'quiet', 'small')
                         viewport:
                             id 'urmcp_kept_rows'
                             mousewheel True
@@ -934,6 +956,8 @@ screen urmcp_page():
                             yfill True
                             xsize _urmcpIn
                             use urmcp_kept(_urmcpIn)
+                        if urmcp_group_selecting():
+                            use urmcp_group_footer(_urmcpIn)
                 elif _urmcpNoticePage:
                     $ _urmcpAlerts = urmcp_alert_rows()
                     $ _urmcpMutes = urmcp_mute_rows()
@@ -1035,3 +1059,113 @@ screen urmcp_page():
                             null
                             use urmk_button('', Function(urmcp_close), 'quiet', 'small', u'\ue5cd')
                         use urmcp_detail(_urmcpR - urmk_px(64))
+    if urmcp_state_tab() == 'remembered' and urmcp_group_state().dialog is not None:
+        use urmcp_group_dialog()
+
+screen urmcp_group_heading(name, count, width):
+    $ _urmcpGroup = urmcp_group_state()
+    $ _urmcpOrganizing = urmcp_group_selecting()
+    $ _urmcpGroupIcon = u'\ue5cc' if name in _urmcpGroup.folded else u'\ue5cf'
+    hbox:
+        spacing urmk_px(6)
+        button:
+            style 'urmk_button'
+            background urmk_pill(urmk_colour('plain-bg'), urmk_px(8))
+            hover_background urmk_pill(urmk_colour('row-on'), urmk_px(8))
+            xsize (width - urmk_px(138) if _urmcpOrganizing else width)
+            ysize urmk_px(47)
+            xpadding urmk_px(10)
+            action Function(urmcp_group_fold, name)
+            fixed:
+                hbox:
+                    spacing urmk_px(6)
+                    yalign 0.5
+                    add urmk_word(_urmcpGroupIcon, style='urmk_icon', yalign=0.5)
+                    add urmk_word(urmcp_fit(name, 'urmk_m_medium', width - urmk_px(225 if _urmcpOrganizing else 110)), style='urmk_m_medium', yalign=0.5)
+                add urmk_word(u'%d' % count, style='urmk_s', color=urmk_colour('ink-muted'), xalign=1.0, yalign=0.5)
+        if _urmcpOrganizing:
+            use urmk_button('', Function(urmcp_group_name, name), 'quiet', 'small', u'\ue3c9', hint="Rename group")
+            use urmk_button('', Function(urmcp_group_reorder, name, -1), 'quiet', 'small', u'\ue5d8', hint="Move group up")
+            use urmk_button('', Function(urmcp_group_reorder, name, 1), 'quiet', 'small', u'\ue5db', hint="Move group down")
+
+screen urmcp_group_pick(row, width):
+    $ _urmcpPath, _urmcpOwners, _urmcpName, _urmcpKind, _urmcpWords, _urmcpFrozen, _urmcpCan = row
+    $ _urmcpPicked = _urmcpPath in urmcp_group_state().selected
+    button:
+        style 'urmk_button'
+        background (urmk_pill(urmk_colour('row-on'), urmk_px(8)) if _urmcpPicked else None)
+        hover_background urmk_pill(urmk_colour('hover'), urmk_px(8))
+        action Function(urmcp_group_select, _urmcpPath)
+        xsize width
+        ysize urmk_px(60)
+        xpadding urmk_px(10)
+        fixed:
+            hbox:
+                yalign 0.5
+                spacing urmk_px(10)
+                add urmk_word(u'\ue834' if _urmcpPicked else u'\ue835', style='urmk_icon', yalign=0.5)
+                $ _urmcpPickName = u' '.join(thing for thing in (_urmcpOwners, _urmcpName) if thing)
+                add urmk_word(urmcp_fit(_urmcpPickName, 'urmk_m', int(width * 0.58)), style='urmk_m', yalign=0.5)
+            add urmk_word(urmcp_fit(_urmcpWords, 'urmk_s', int(width * 0.22)), style='urmk_s', xalign=1.0, yalign=0.5)
+
+screen urmcp_group_footer(width):
+    $ _urmcpSelectedCount = len(urmcp_group_state().selected)
+    fixed:
+        xsize width
+        ysize urmk_px(54)
+        if _urmcpSelectedCount:
+            add urmk_word(u'%d selected' % _urmcpSelectedCount, style='urmk_s', yalign=0.5)
+        hbox:
+            xalign 1.0
+            yalign 0.5
+            use urmk_button("Group selected", Function(urmcp_group_begin) if _urmcpSelectedCount else None, 'main', 'small')
+
+screen urmcp_group_dialog():
+    $ _urmcpGroup = urmcp_group_state()
+    $ _urmcpNamingGroup = _urmcpGroup.dialog == 'name'
+    use urmk_backdrop(Function(urmcp_group_cancel))
+    use urmk_window('inset', ya=0.5, width=480, pad=(0, 0)):
+        button:
+            style 'urmk_button'
+            key_events True
+            background urmk_pill(urmk_colour('surface'), urmk_px(12))
+            xpadding urmk_px(24)
+            ypadding urmk_px(20)
+            action NullAction()
+            use urmcp_group_dialog_body(_urmcpGroup, _urmcpNamingGroup)
+
+screen urmcp_group_dialog_body(state, naming):
+        vbox:
+            spacing urmk_px(16)
+            if naming:
+                $ _urmcpGroupSize = len(state.selected)
+                $ _urmcpGroupPrompt = "Rename group" if state.target is not None else ("Group 1 variable" if _urmcpGroupSize == 1 else "Group %d variables" % _urmcpGroupSize)
+                add urmk_word(_urmcpGroupPrompt, style='urmk_l')
+                vbox:
+                    spacing urmk_px(4)
+                    add urmk_word("Group name", style='urmk_s_medium', color=urmk_colour('ink-muted'))
+                    frame:
+                        style 'urmk_frame'
+                        background urmk_pill(urmk_colour('surface-2'), urmk_px(8))
+                        xfill True
+                        xpadding urmk_px(10)
+                        ypadding urmk_px(8)
+                        input value urmcp_group_input style 'urmk_m' font URMK_FONTS['regular'] color urmk_colour('ink') pixel_width urmk_px(392)
+            else:
+                add urmk_word("Move to group", style='urmk_l')
+                viewport:
+                    mousewheel True
+                    draggable True
+                    ymaximum urmk_px(315)
+                    vbox:
+                        spacing urmk_px(4)
+                        for _urmcpGroupName index _urmcpGroupName[0] in urmcp_group_records():
+                            use urmk_button(urmcp_fit(_urmcpGroupName[0], 'urmk_s_medium', urmk_px(350)), Function(urmcp_group_assign, _urmcpGroupName[0]), 'plain', 'small')
+                        use urmk_button("New group", Function(urmcp_group_name), 'plain', 'small')
+                        use urmk_button("Remove from group", Function(urmcp_group_assign, None), 'quiet', 'small')
+            hbox:
+                spacing urmk_px(8)
+                xalign 1.0
+                use urmk_button("Cancel", Function(urmcp_group_cancel), 'quiet', 'small')
+                if naming:
+                    use urmk_button("Save" if state.target is not None else "Create", Function(urmcp_group_commit) if urmcp_group_title() is not None else None, 'main', 'small')

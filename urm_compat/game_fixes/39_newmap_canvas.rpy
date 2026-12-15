@@ -67,6 +67,13 @@ init 999 python:
         def dot(self, x, y, kind):
             self.figures.append((kind, x, y))
 
+        def stop(self, left, y):
+            cap = left + 54
+            self.rail(((left, y), (cap, y)), "unknown")
+            self.dot(cap, y, "unknown")
+            self.label(u"Continuation unknown", cap + 11, y + 5, "note")
+            self.roles.add("unknown")
+
         def card(self, x, y, w, h, forecast=False):
             self.figures.append(("card", x, y, w, h, forecast))
             self.height = max(self.height, y + h + _URMNM_WORLD_FOOT + 12)
@@ -318,10 +325,10 @@ init 999 python:
                     _urmnm_canvas_link(layout, waiting, placed, region.next, (end, y))
                 elif plan.replay and _urmnm_route_is_replay_end(span.last):
                     layout.label(u"End Replay", end + 12, y - 22, "context")
+                elif span.open_end:
+                    layout.stop(end, y)
                 else:
-                    layout.rail(((end, y), (end + 54, y)), "unknown" if span.open_end else "ahead")
-                    if span.open_end:
-                        layout.dot(end + 54, y, "unknown")
+                    layout.rail(((end, y), (end + 54, y)))
             else:
                 # Sibling regions keep their own rails even if they arrive at
                 # the same horizontal distance and both contain a tall fork.
@@ -500,7 +507,9 @@ init 999 python:
                 yield None
         else:
             start = offset + max(92, layout.span(_urmnm_canvas_quote(span.cue), "lines") / 2.0 + 12)
-            finish = start + (568 if span.count and span.count >= 20 else 220)
+            finish = start
+            if not span.open_end or span.last is not span.first:
+                finish += 568 if span.count and span.count >= 20 else 220
             layout.rail(((offset + 24, y), (start, y)), "gap" if plan.gap else "taken")
             _urmnm_canvas_main_interval(layout, span, start, finish, y)
             if plan.after_return is not None:
@@ -509,9 +518,8 @@ init 999 python:
                     yield None
             elif plan.replay and _urmnm_route_is_replay_end(span.last):
                 layout.label(u"End Replay", finish + 12, y - 22, "context")
-            elif span.open_end and span.last is not span.first:
-                layout.rail(((finish, y), (finish + 58, y)), "unknown")
-                layout.dot(finish + 58, y, "unknown")
+            elif span.open_end:
+                layout.stop(finish, y)
         if plan.gap:
             layout.label(u"No earlier history", offset + 24, y - 21, "note")
         if plan.visit is not None and plan.visit > 1:

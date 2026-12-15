@@ -20,7 +20,7 @@ What is checked:
     an icon and a capital word by their ink within a pixel; the banner in
     the middle of the screen; the banner's panel is the drawn one (960 wide
     at 1080 lines, 32 from the top);
-  - the soft grey surface transmits 40 to 45 percent of the scene. Its
+  - the soft grey surface transmits about 15 percent of the scene. Its
     opaque foreground is readable over black, the darkest scene;
   - nothing moved by accident: the box of every part on the sheet and in
     the banner is compared with tests/baseline/kit_layout.txt, one list per
@@ -480,8 +480,8 @@ init 1999 python:
             for under in (probe_white, probe_black):
                 seen.append(picture(screen("urmal_alert", under)[0]).get_at((px_, py_)))
             transmission = [(seen[0][c] - seen[1][c]) / 255.0 for c in range(3)]
-            check("the alert's glass transmits 40 to 45 percent of the scene",
-                  all(.40 <= a <= .45 for a in transmission), str(transmission))
+            check("the alert's glass transmits 15 percent of the scene",
+                  all(abs(a - .15) <= .02 for a in transmission), str(transmission))
 
             def luminance(rgb):
                 channels = [c / 255.0 for c in rgb[:3]]
